@@ -4,8 +4,10 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -23,8 +25,9 @@ const (
 // (docs/spec/protocol.md, 令牌 and Back-Channel Logout).
 type fakeOP struct {
 	*httptest.Server
-	mu  sync.Mutex
-	key jose.JSONWebKey // current signing key
+	mu   sync.Mutex
+	key  jose.JSONWebKey // current signing key
+	jwks *jose.JSONWebKeySet
 }
 
 func newKey(t *testing.T, kid string) jose.JSONWebKey {
@@ -37,7 +40,29 @@ func newKey(t *testing.T, kid string) jose.JSONWebKey {
 }
 
 func startFakeOP(t *testing.T) *fakeOP {
-	op := &fakeOP{key: newKey(t, "k1")}
+	return serveFakeOP(t, &fakeOP{key: newKey(t, "k1")}, nil)
+}
+
+// startFakeOPWithJWKS serves discovery and jwks at issuer, on its loopback port.
+func startFakeOPWithJWKS(t *testing.T, issuer string, jwks jose.JSONWebKeySet) *fakeOP {
+	t.Helper()
+	u, err := url.Parse(issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", u.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := serveFakeOP(t, &fakeOP{jwks: &jwks}, l)
+	if op.URL != issuer {
+		t.Fatalf("fake OP URL %s, want %s", op.URL, issuer)
+	}
+	return op
+}
+
+func serveFakeOP(t *testing.T, op *fakeOP, l net.Listener) *fakeOP {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -51,9 +76,18 @@ func startFakeOP(t *testing.T) *fakeOP {
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
 		op.mu.Lock()
 		defer op.mu.Unlock()
+		if op.jwks != nil {
+			_ = json.NewEncoder(w).Encode(op.jwks)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{op.key.Public()}})
 	})
-	op.Server = httptest.NewServer(mux)
+	srv := httptest.NewUnstartedServer(mux)
+	if l != nil {
+		srv.Listener = l
+	}
+	srv.Start()
+	op.Server = srv
 	t.Cleanup(op.Close)
 	return op
 }

@@ -65,9 +65,19 @@ export function accessTokenVerifier({
 				algorithms: ["RS256"],
 				requiredClaims: ["sub", "client_id"],
 			});
-			const entitlements = Array.isArray(payload.entitlements)
-				? payload.entitlements
-				: [];
+			if (typeof payload.sub !== "string" || payload.sub === "")
+				throw new Error("polaris: access token without a sub");
+			if (typeof payload.client_id !== "string" || payload.client_id === "")
+				throw new Error("polaris: access token without a client_id");
+			const rawEntitlements = payload.entitlements;
+			if (
+				rawEntitlements != null &&
+				(!Array.isArray(rawEntitlements) ||
+					!rawEntitlements.every((e) => typeof e === "string"))
+			)
+				throw new Error("polaris: access token with invalid entitlements");
+			const entitlements =
+				rawEntitlements == null ? [] : (rawEntitlements as string[]);
 			return { ...payload, entitlements } as AccessTokenClaims;
 		} catch (err) {
 			throw new PolarisAuthError(401, "invalid access token", { cause: err });
