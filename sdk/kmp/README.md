@@ -31,8 +31,8 @@ val auth = Polaris(PolarisConfig("https://auth.example.com", clientId = "nav-app
 
 ```kotlin
 val terms = auth.terms()                        // 勾选框链接 terms.termsUrl / terms.privacyUrl
-val sent = auth.sendCode("+8613800000000", terms.version)   // 先算 PoW,约一秒
-when (val step = auth.verifyCode(sent.session, code)) {
+val sent = auth.sendCode("+8613800000000", terms.version)   // 先算 PoW,约一秒;返回 CodeSent(含 session)
+when (val step = auth.verifyCode(sent.session, code)) {       // verify* 只返回 SignInStep
   SignInStep.SignedIn -> …
   is SignInStep.PhoneRequired -> {               // 实例要求绑定手机号
     val phoneSent = auth.sendCode(phone, step.session)
@@ -51,9 +51,10 @@ when (val step = auth.verifyCode(sent.session, code)) {
     auth.verifyCode(sent.session, code)          // 或 auth.verifyRecoveryCode(step.session, 恢复码)
   }
   is SignInStep.TwoFactorChoice -> …             // 有多种方式:让 User 在 step.methods(TOTP、PASSKEY、SMS、EMAIL,按此顺序)里选,再按对应的那一步走
-  is SignInStep.CodeSent -> Unit                 // 不会出现
 }
 ```
+
+发码方法(`sendCode`、`sendTwoFactorCode`、`sendAccountCode`)返回 `CodeSent`,带下次提交用的 `session`;验证方法(`verifyCode`、`verifyTotp`、`verifyRecoveryCode`、`verifyPasskey`、`setPassword`)返回 `SignInStep`,不包含发码结果。
 
 密码登录:`auth.signInWithPassword(identifier, password, terms.version)`(用户名、手机号或邮箱),结果同上。
 
@@ -103,7 +104,6 @@ when (auth.signInWithPasskey(terms.version)) {        // 结果同验证码登�
   SignInStep.SignedIn -> …
   is SignInStep.PhoneRequired, is SignInStep.PasswordRequired -> …
   is SignInStep.TotpRequired, is SignInStep.PasskeyRequired, is SignInStep.TwoFactorCodeRequired, is SignInStep.TwoFactorChoice -> …
-  is SignInStep.CodeSent -> Unit
 }
 ```
 
@@ -171,4 +171,4 @@ export async function verify(authorization) {
 scripts/integration.sh              # 对本地 Polaris 二进制跑集成测试;需要 Docker 和 web/dist/client
 ```
 
-发布到 Maven Central:在 `~/.gradle/gradle.properties` 配好 `mavenCentralUsername`、`mavenCentralPassword` 与 `signing.*`(或 `signingInMemoryKey*`),改 `gradle.properties` 的 `VERSION_NAME`(和 `UserAgent.kt` 的 `SDK_VERSION`),然后 `./gradlew publishAndReleaseToMavenCentral`。
+发布到 Maven Central:在 `~/.gradle/gradle.properties` 配好 `mavenCentralUsername`、`mavenCentralPassword` 与 `signing.*`(或 `signingInMemoryKey*`),改 `gradle.properties` 的 `VERSION_NAME`(`SDK_VERSION` 与 User-Agent 由 Gradle 从它生成),然后 `./gradlew publishAndReleaseToMavenCentral`。

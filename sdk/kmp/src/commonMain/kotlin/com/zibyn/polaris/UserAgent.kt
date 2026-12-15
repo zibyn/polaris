@@ -1,8 +1,5 @@
 package com.zibyn.polaris
 
-// Keep in step with VERSION_NAME in gradle.properties.
-internal const val SDK_VERSION: String = "0.1.0"
-
 /** What the User-Agent says about the App and the device it runs on. */
 internal class Device(
   val appName: String,
