@@ -16,8 +16,12 @@ import {
 } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { FormError, FormField, failed, saved } from "#/components/form";
+import { FormSheet } from "#/components/form-sheet";
 import { ItemList } from "#/components/item-list";
+import { RoleForm } from "#/components/role-form";
+import { DangerZone, IdLine } from "#/components/section";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -29,7 +33,6 @@ import {
 	EmptyHeader,
 	EmptyTitle,
 } from "#/components/ui/empty";
-import { FieldLegend, FieldSet } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import {
 	Item,
@@ -41,19 +44,14 @@ import {
 import { Label } from "#/components/ui/label";
 import { TabsContent } from "#/components/ui/tabs";
 import type { APIDef, Application, RoleDef } from "#/lib/api-types";
-import {
-	defaultFor,
-	permissionSchema,
-	roleSchema,
-	rolesWith,
-} from "#/lib/apis";
+import { defaultFor, permissionSchema, rolesWith } from "#/lib/apis";
 import { api, apiPath } from "#/lib/console-api";
-import { applicationsQuery } from "#/lib/queries";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
-import { FormSheet } from "#/routes/console/-components/form-sheet";
-import { DangerZone, IdLine } from "#/routes/console/-components/section";
-import { PermissionPicker } from "#/routes/console/apis/-components/permission-picker";
-import { apisQuery } from "#/routes/console/apis/index";
+import {
+	apisQuery,
+	applicationsQuery,
+	invalidateApis,
+	useAPIMutation,
+} from "#/lib/queries";
 import { type Header, useCan } from "#/routes/console/route";
 
 const defaults = { tab: "permissions" } as const;
@@ -75,20 +73,6 @@ const tabs = [
 	["permissions", "权限"],
 	["roles", "角色"],
 ] as const;
-
-// useAPIMutation runs a Management API write and refreshes the API list.
-// Pass onError for an action outside a form; a form shows the error itself.
-export function useAPIMutation<T>(
-	fn: (v: T) => Promise<unknown>,
-	onError?: (e: Error) => void,
-) {
-	const client = useQueryClient();
-	return useMutation({
-		mutationFn: fn,
-		onSuccess: () => client.invalidateQueries(apisQuery),
-		onError,
-	});
-}
 
 // useAPI finds the API resource and the Applications defaulting to it,
 // once both lists are in.
@@ -148,7 +132,7 @@ function APIPage() {
 	);
 }
 
-export function AppLinks({ apps }: { apps: Application[] }) {
+function AppLinks({ apps }: { apps: Application[] }) {
 	return (
 		<span className="flex flex-wrap gap-x-3">
 			{apps.map((a) => (
@@ -491,113 +475,6 @@ function RoleRow({
 	);
 }
 
-// RoleForm edits a Role; without one it defines a new one. Without onDone
-// it is the Role page's own form: no 取消, and it stays after saving.
-export function RoleForm({
-	def,
-	role,
-	onDone,
-}: {
-	def: APIDef;
-	role?: RoleDef;
-	onDone?: () => void;
-}) {
-	const put = useAPIMutation(
-		(v: { key: string; name: string; permissions: string[] }) =>
-			api(`${apiPath(def.identifier)}/roles/${encodeURIComponent(v.key)}`, {
-				method: "PUT",
-				body: {
-					name: v.name,
-					permissions: v.permissions,
-					// 默认 Role is toggled on the row; keep it as it is here, so
-					// an edit never clears it.
-					default: role?.default ?? false,
-				},
-			}),
-	);
-	const form = useForm({
-		defaultValues: {
-			key: role?.key ?? "",
-			name: role?.name ?? "",
-			permissions: role?.permissions ?? [],
-		},
-		validationLogic: revalidateLogic(),
-		validators: { onDynamic: roleSchema },
-		onSubmit: ({ value }) =>
-			put.mutate(
-				{ ...value, key: value.key.trim(), name: value.name.trim() },
-				{
-					onSuccess: () => {
-						saved();
-						onDone?.();
-					},
-				},
-			),
-	});
-	return (
-		<form
-			noValidate
-			className="flex flex-col gap-5"
-			onSubmit={(e) => {
-				e.preventDefault();
-				form.handleSubmit();
-			}}
-		>
-			{!role && (
-				<form.Field name="key">
-					{(field) => (
-						<FormField field={field} label="角色 key">
-							{(control) => (
-								<Input
-									{...control}
-									placeholder="如：editor"
-									className="font-mono"
-								/>
-							)}
-						</FormField>
-					)}
-				</form.Field>
-			)}
-			<form.Field name="name">
-				{(field) => (
-					<FormField field={field} label="名称">
-						{(control) => <Input {...control} placeholder="如：编辑" />}
-					</FormField>
-				)}
-			</form.Field>
-			<form.Field name="permissions">
-				{(field) => (
-					<FieldSet>
-						<FieldLegend variant="label">权限</FieldLegend>
-						{def.permissions.length === 0 ? (
-							<p className="text-muted-foreground text-[13px]">
-								该 API 资源还没有权限，请先在「权限」标签页中添加。
-							</p>
-						) : (
-							<PermissionPicker
-								permissions={def.permissions}
-								value={field.state.value}
-								onChange={field.handleChange}
-							/>
-						)}
-					</FieldSet>
-				)}
-			</form.Field>
-			<FormError error={put.error} />
-			<div className="flex gap-2">
-				<Button type="submit" disabled={put.isPending}>
-					保存
-				</Button>
-				{onDone && (
-					<Button type="button" variant="ghost" onClick={onDone}>
-						取消
-					</Button>
-				)}
-			</div>
-		</form>
-	);
-}
-
 function DeleteAPI({
 	def,
 	defaulting,
@@ -614,7 +491,7 @@ function DeleteAPI({
 			api(`${apiPath(def.identifier)}?force=true`, { method: "DELETE" }),
 		onSuccess: async () => {
 			await navigate({ to: "/console/apis" });
-			client.invalidateQueries(apisQuery);
+			await invalidateApis(client);
 		},
 		onError: failed("删除 API 资源失败"),
 	});
@@ -652,7 +529,7 @@ function DeleteAPI({
 	);
 }
 
-export function CannotCreate() {
+function CannotCreate() {
 	return (
 		<span className="text-muted-foreground">需要「管理员」角色才能创建。</span>
 	);

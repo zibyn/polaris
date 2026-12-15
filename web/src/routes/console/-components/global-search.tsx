@@ -12,13 +12,14 @@ import {
 	CommandItem,
 	CommandList,
 } from "#/components/ui/command";
-import type { User as UserT } from "#/lib/api-types";
-import { api } from "#/lib/console-api";
 import { navItems } from "#/lib/nav";
-import { applicationsQuery } from "#/lib/queries";
+import {
+	apisQuery,
+	applicationsQuery,
+	providersQuery,
+	userSearchQuery,
+} from "#/lib/queries";
 import { primaryIdentifier } from "#/lib/users";
-import { apisQuery } from "#/routes/console/apis/index";
-import { providersQuery } from "#/routes/console/providers/index";
 import { useCan, useMe } from "#/routes/console/route";
 
 const has = (q: string, ...texts: (string | undefined)[]) =>
@@ -71,11 +72,7 @@ export function GlobalSearch() {
 	}).data?.providers;
 	const userTerm = useDebounced(q.trim(), 200);
 	const users = useQuery({
-		queryKey: ["users", "search", userTerm],
-		queryFn: () =>
-			api<{ users: UserT[]; hasMore: boolean }>(
-				`/users?${new URLSearchParams({ q: userTerm, limit: "5" })}`,
-			),
+		...userSearchQuery(userTerm),
 		enabled: open && !!userTerm && can("users:read"),
 	}).data;
 

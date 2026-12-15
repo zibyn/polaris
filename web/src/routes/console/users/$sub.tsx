@@ -1,6 +1,5 @@
 import { revalidateLogic, useForm } from "@tanstack/react-form";
 import {
-	queryOptions,
 	useIsMutating,
 	useMutation,
 	useQuery,
@@ -18,12 +17,15 @@ import {
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { FormError, FormField, failed, saved } from "#/components/form";
+import { FormSheet } from "#/components/form-sheet";
 import { ItemList, PropRow } from "#/components/item-list";
 import {
 	EditProfileDetails,
 	ProfileDetails,
 } from "#/components/profile-details";
+import { IdLine, Section } from "#/components/section";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -66,30 +68,29 @@ import {
 import { TabsContent } from "#/components/ui/tabs";
 import { UserAvatar } from "#/components/user-avatar";
 import { nicknameSchema } from "#/lib/account";
-import type {
-	Identifier,
-	ManagementExternalIdentity,
-	ManagementSession,
-	RoleInfo,
-	UserDetail,
-} from "#/lib/api-types";
+import type { Identifier, RoleInfo, UserDetail } from "#/lib/api-types";
 import { granted, toggled } from "#/lib/apis";
 import { APIError, api } from "#/lib/console-api";
 import { deviceLabel } from "#/lib/device";
-import type { Passkey } from "#/lib/passkey";
-import { applicationsQuery, invalidateUser } from "#/lib/queries";
+import { formatDate } from "#/lib/format";
+import {
+	apisQuery,
+	applicationsQuery,
+	invalidateRoles,
+	invalidateUser,
+	rolesQuery,
+	userExternalIdentitiesQuery,
+	userPasskeysQuery,
+	userQuery,
+	userSessionsQuery,
+} from "#/lib/queries";
 import {
 	identifierKinds,
 	kindName,
 	managementAPI,
 	primaryIdentifier,
 } from "#/lib/users";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
-import { FormSheet } from "#/routes/console/-components/form-sheet";
-import { IdLine, Section } from "#/routes/console/-components/section";
-import { apisQuery } from "#/routes/console/apis/index";
 import { type Header, useCan } from "#/routes/console/route";
-import { date, rolesQuery } from "#/routes/console/users/index";
 import {
 	PasswordLoginNotice,
 	usePasswordLoginOff,
@@ -110,9 +111,9 @@ export const Route = createFileRoute("/console/users/$sub")({
 	loader: ({ context: { queryClient }, params: { sub } }) =>
 		Promise.all([
 			queryClient.ensureQueryData(userQuery(sub)),
-			queryClient.ensureQueryData(sessionsQuery(sub)),
-			queryClient.ensureQueryData(passkeysQuery(sub)),
-			queryClient.ensureQueryData(externalIdentitiesQuery(sub)),
+			queryClient.ensureQueryData(userSessionsQuery(sub)),
+			queryClient.ensureQueryData(userPasskeysQuery(sub)),
+			queryClient.ensureQueryData(userExternalIdentitiesQuery(sub)),
 			queryClient.ensureQueryData(rolesQuery),
 		]).catch((e) => {
 			throw e instanceof APIError && e.status === 404 ? notFound() : e;
@@ -127,39 +128,6 @@ export const Route = createFileRoute("/console/users/$sub")({
 	),
 	component: UserPage,
 });
-
-const userQuery = (sub: string) =>
-	queryOptions({
-		queryKey: ["user", sub],
-		queryFn: () => api<UserDetail>(`/users/${encodeURIComponent(sub)}`),
-	});
-
-const sessionsQuery = (sub: string) =>
-	queryOptions({
-		queryKey: ["sessions", sub],
-		queryFn: () =>
-			api<{ sessions: ManagementSession[] }>(
-				`/users/${encodeURIComponent(sub)}/sessions`,
-			),
-	});
-
-const passkeysQuery = (sub: string) =>
-	queryOptions({
-		queryKey: ["passkeys", sub],
-		queryFn: () =>
-			api<{ passkeys: Passkey[] }>(
-				`/users/${encodeURIComponent(sub)}/passkeys`,
-			),
-	});
-
-const externalIdentitiesQuery = (sub: string) =>
-	queryOptions({
-		queryKey: ["external-identities", sub],
-		queryFn: () =>
-			api<{ externalIdentities: ManagementExternalIdentity[] }>(
-				`/users/${encodeURIComponent(sub)}/external-identities`,
-			),
-	});
 
 // UserName is the User's crumb: their primary Identifier, kept current by
 // the query.
@@ -203,7 +171,7 @@ function useHeader(): Header | null {
 			</>
 		),
 		badges: u.disabledAt ? (
-			<Badge variant="destructive">已禁用 · {date(u.disabledAt)}</Badge>
+			<Badge variant="destructive">已禁用 · {formatDate(u.disabledAt)}</Badge>
 		) : u.pending ? (
 			<Badge variant="warning">待激活</Badge>
 		) : (
@@ -213,7 +181,7 @@ function useHeader(): Header | null {
 			<>
 				<IdLine label="用户 ID" value={u.sub} />
 				<span className="text-[13px] text-muted-foreground">
-					注册于 {date(u.createdAt)}
+					注册于 {formatDate(u.createdAt)}
 				</span>
 			</>
 		),
@@ -750,7 +718,7 @@ function ExternalIdentities({
 	writable: boolean;
 }) {
 	const act = useUserAction(sub);
-	const list = useSuspenseQuery(externalIdentitiesQuery(sub)).data
+	const list = useSuspenseQuery(userExternalIdentitiesQuery(sub)).data
 		.externalIdentities;
 	if (list.length === 0) {
 		return <p className="text-muted-foreground text-sm">没有绑定外部账号。</p>;
@@ -762,7 +730,7 @@ function ExternalIdentities({
 					<ItemContent className="min-w-0">
 						<ItemTitle className="font-normal">{e.name}</ItemTitle>
 						<ItemDescription className="text-[13px]">
-							{`绑定于 ${date(e.createdAt)}${e.enabled ? "" : " · 已停用"}`}
+							{`绑定于 ${formatDate(e.createdAt)}${e.enabled ? "" : " · 已停用"}`}
 						</ItemDescription>
 					</ItemContent>
 					{writable && (
@@ -817,7 +785,7 @@ function Invite({
 	const sent = invite.state === "sent";
 	const them = who ? `用户 ${who} ` : "该用户";
 	const status = sent
-		? `已发出${invite.expiresAt ? ` · ${date(invite.expiresAt)} 过期` : ""}`
+		? `已发出${invite.expiresAt ? ` · ${formatDate(invite.expiresAt)} 过期` : ""}`
 		: invite.state === "accepted"
 			? "已接受"
 			: "未发出";
@@ -896,14 +864,14 @@ function Invite({
 // Sessions is the 会话 section; 全部下线 sits in its title row.
 function Sessions({ sub, writable }: { sub: string; writable: boolean }) {
 	const client = useQueryClient();
-	const list = useSuspenseQuery(sessionsQuery(sub)).data.sessions;
+	const list = useSuspenseQuery(userSessionsQuery(sub)).data.sessions;
 	const end = useMutation({
 		mutationFn: (id: string) =>
 			api(
 				`/users/${encodeURIComponent(sub)}/sessions/${encodeURIComponent(id)}`,
 				{ method: "DELETE" },
 			),
-		onSuccess: () => client.invalidateQueries({ queryKey: ["sessions", sub] }),
+		onSuccess: () => invalidateUser(client, sub),
 		onError: failed("下线会话失败"),
 	});
 	const active = list.filter((s) => s.active);
@@ -919,7 +887,7 @@ function Sessions({ sub, writable }: { sub: string; writable: boolean }) {
 					),
 				),
 			),
-		onSettled: () => client.invalidateQueries({ queryKey: ["sessions", sub] }),
+		onSettled: () => invalidateUser(client, sub),
 		onSuccess: () => toast.success("已全部下线"),
 		onError: failed("下线会话失败"),
 	});
@@ -953,8 +921,8 @@ function Sessions({ sub, writable }: { sub: string; writable: boolean }) {
 								{[
 									s.ip,
 									s.active
-										? `活跃于 ${date(s.lastSeenAt)}`
-										: `已结束 ${date(s.endedAt ?? s.expiresAt)}`,
+										? `活跃于 ${formatDate(s.lastSeenAt)}`
+										: `已结束 ${formatDate(s.endedAt ?? s.expiresAt)}`,
 								]
 									.filter(Boolean)
 									.join(" · ")}
@@ -999,14 +967,14 @@ function Passkeys({
 	writable: boolean;
 }) {
 	const client = useQueryClient();
-	const list = useSuspenseQuery(passkeysQuery(sub)).data.passkeys;
+	const list = useSuspenseQuery(userPasskeysQuery(sub)).data.passkeys;
 	const remove = useMutation({
 		mutationFn: (id: string) =>
 			api(
 				`/users/${encodeURIComponent(sub)}/passkeys/${encodeURIComponent(id)}`,
 				{ method: "DELETE" },
 			),
-		onSuccess: () => client.invalidateQueries({ queryKey: ["passkeys", sub] }),
+		onSuccess: () => invalidateUser(client, sub),
 		onError: failed("删除 Passkey 失败"),
 	});
 	if (list.length === 0) {
@@ -1019,7 +987,7 @@ function Passkeys({
 					<ItemContent className="min-w-0">
 						<ItemTitle className="font-normal">{p.name}</ItemTitle>
 						<ItemDescription className="text-[13px]">
-							{`添加于 ${date(p.createdAt)} · ${p.lastUsedAt ? `最后使用 ${date(p.lastUsedAt)}` : "尚未使用"}`}
+							{`添加于 ${formatDate(p.createdAt)} · ${p.lastUsedAt ? `最后使用 ${formatDate(p.lastUsedAt)}` : "尚未使用"}`}
 						</ItemDescription>
 					</ItemContent>
 					{writable && (
@@ -1053,7 +1021,7 @@ function useSetRoles(sub: string) {
 				method: "PUT",
 				body: v,
 			}),
-		onSuccess: () => invalidateUser(client, sub),
+		onSuccess: () => invalidateRoles(client, sub),
 	});
 }
 

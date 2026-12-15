@@ -7,9 +7,9 @@ import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import type { ProviderInfo, ProviderType } from "#/lib/api-types";
 import { api } from "#/lib/console-api";
+import { formatDate } from "#/lib/format";
 import { providerSchema } from "#/lib/login";
-import { providersQuery } from "#/routes/console/providers/index";
-import { date } from "#/routes/console/users/index";
+import { invalidateProviders } from "#/lib/queries";
 
 // ProviderForm edits a Provider of type, or adds one without current. The
 // ID and the type's immutable fields (the issuer) are set only when adding;
@@ -49,7 +49,7 @@ export function ProviderForm({
 		// Await the new list before onDone navigates: the detail page's
 		// loader reads the cache and would turn an unknown Provider away.
 		onSuccess: async (id) => {
-			await client.invalidateQueries(providersQuery);
+			await invalidateProviders(client);
 			saved();
 			onDone?.(id);
 		},
@@ -168,7 +168,7 @@ export function ProviderForm({
 											disabled={!editable || (!!current && f.immutable)}
 											placeholder={
 												setAt
-													? `已设置 · 更新于 ${date(setAt)}，留空不修改`
+													? `已设置 · 更新于 ${formatDate(setAt)}，留空不修改`
 													: ""
 											}
 										/>

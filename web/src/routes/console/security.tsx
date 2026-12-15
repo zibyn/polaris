@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { policyQuery } from "#/lib/queries";
-import { SecurityTab, signingKeysQuery } from "./-settings/security";
+import { policyQuery, signingKeysQuery } from "#/lib/queries";
+import { SecurityTab } from "./-settings/security";
 
 export const Route = createFileRoute("/console/security")({
 	staticData: {

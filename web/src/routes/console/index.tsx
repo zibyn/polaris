@@ -1,8 +1,4 @@
-import {
-	queryOptions,
-	useQuery,
-	useSuspenseQuery,
-} from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
 	AppWindow,
@@ -21,6 +17,8 @@ import {
 	X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { EventList } from "#/components/event-table";
+import { Section } from "#/components/section";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button, buttonVariants } from "#/components/ui/button";
@@ -44,22 +42,19 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "#/components/ui/tooltip";
-import type { AuditEvent, Overview } from "#/lib/api-types";
 import { ownCount } from "#/lib/apps";
-import { api } from "#/lib/console-api";
 import { lastRotation } from "#/lib/login";
 import { checklist, checklistDone, checklistSummary } from "#/lib/overview";
-import { applicationsQuery, channelsQuery, policyQuery } from "#/lib/queries";
-import { Section } from "#/routes/console/-components/section";
-import { signingKeysQuery } from "#/routes/console/-settings/security";
-import { apisQuery } from "#/routes/console/apis/index";
-import { EventList } from "#/routes/console/audit";
+import {
+	apisQuery,
+	applicationsQuery,
+	channelsQuery,
+	overviewQuery,
+	policyQuery,
+	recentAuditQuery,
+	signingKeysQuery,
+} from "#/lib/queries";
 import { useCan, useMe } from "#/routes/console/route";
-
-const overviewQuery = queryOptions({
-	queryKey: ["overview"],
-	queryFn: () => api<Overview>("/overview"),
-});
 
 export const Route = createFileRoute("/console/")({
 	staticData: { useHeader: () => ({ title: "概览" }) },
@@ -425,10 +420,7 @@ function Checklist() {
 }
 
 function Recent() {
-	const events = useQuery({
-		queryKey: ["audit", "recent"],
-		queryFn: () => api<{ events: AuditEvent[] }>("/audit?limit=10"),
-	});
+	const events = useQuery(recentAuditQuery);
 	return (
 		<Section
 			title="最近事件"

@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { FormSheet } from "#/components/form-sheet";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
@@ -14,7 +15,7 @@ import {
 } from "#/components/ui/table";
 import { api } from "#/lib/console-api";
 import { type ImportRow, readImport, toCSV } from "#/lib/import";
-import { FormSheet } from "#/routes/console/-components/form-sheet";
+import { invalidateUsers } from "#/lib/queries";
 
 type Failure = { row: ImportRow; message: string };
 
@@ -68,7 +69,7 @@ export function ImportUsersSheet({
 			setDone((d) => d + 1);
 		}
 		setState("finished");
-		client.invalidateQueries({ queryKey: ["users"] });
+		invalidateUsers(client);
 	};
 
 	const download = () => {

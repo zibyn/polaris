@@ -15,8 +15,13 @@ import {
 } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { z } from "zod";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { FormError, failed, saved } from "#/components/form";
+import { FormSheet } from "#/components/form-sheet";
 import { ItemList } from "#/components/item-list";
+import { PermissionPicker } from "#/components/permission-picker";
+import { RoleForm } from "#/components/role-form";
+import { IdLine, Section } from "#/components/section";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -38,20 +43,20 @@ import {
 import { Label } from "#/components/ui/label";
 import { TabsContent } from "#/components/ui/tabs";
 import { UserAvatar } from "#/components/user-avatar";
+import { userName } from "#/components/user-name";
+import { UserSearch } from "#/components/user-search";
 import type { APIDef, RoleDef, User } from "#/lib/api-types";
 import { toggled } from "#/lib/apis";
 import { api } from "#/lib/console-api";
-import { applicationsQuery } from "#/lib/queries";
+import {
+	apisQuery,
+	applicationRolesQuery,
+	applicationsQuery,
+	invalidateRoles,
+	usersQuery,
+} from "#/lib/queries";
 import { primaryIdentifier } from "#/lib/users";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
-import { FormSheet } from "#/routes/console/-components/form-sheet";
-import { IdLine, Section } from "#/routes/console/-components/section";
-import { PermissionPicker } from "#/routes/console/apis/-components/permission-picker";
-import { RoleForm } from "#/routes/console/apis/$api/index";
-import { apisQuery } from "#/routes/console/apis/index";
-import { applicationRolesQuery } from "#/routes/console/apps/$clientId";
 import { type Header, useCan } from "#/routes/console/route";
-import { Search, userName, usersQuery } from "#/routes/console/users/index";
 
 const defaults = { tab: "permissions" } as const;
 const search = z.object({
@@ -198,12 +203,7 @@ function useAssign(def: APIDef, role: RoleDef) {
 				),
 			),
 		// Some may have gone through even when one failed.
-		onSettled: () =>
-			Promise.all(
-				[["users"], ["user"], ["roles"], ["apis"], ["audit"]].map((queryKey) =>
-					client.invalidateQueries({ queryKey }),
-				),
-			),
+		onSettled: () => invalidateRoles(client),
 	});
 }
 
@@ -364,7 +364,7 @@ function AddUsers({
 	};
 	return (
 		<div className="flex flex-col gap-4">
-			<Search key={q} q={q} onSearch={setQ} />
+			<UserSearch key={q} q={q} onSearch={setQ} />
 			<div className="max-h-[50vh] divide-y overflow-y-auto rounded-lg border">
 				{found.isPending && (
 					<p className="px-3 py-2 text-[13px] text-muted-foreground">加载中…</p>

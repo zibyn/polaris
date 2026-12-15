@@ -1,12 +1,12 @@
 import { revalidateLogic, useForm } from "@tanstack/react-form";
 import { useState } from "react";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { FormField } from "#/components/form";
+import { SaveBar, Section } from "#/components/section";
 import { Input } from "#/components/ui/input";
 import type { Policy } from "#/lib/api-types";
 import { planPolicySave, termsSchema } from "#/lib/login";
 import { useSavePolicy } from "#/lib/queries";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
-import { SaveBar, Section } from "#/routes/console/-components/section";
 import { usePolicy } from "./policy";
 
 export function TermsTab() {

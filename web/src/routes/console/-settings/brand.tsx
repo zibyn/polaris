@@ -1,7 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { Policy } from "#/lib/api-types";
-import { policyQuery, useSavePolicy } from "#/lib/queries";
-import { BrandSection } from "#/routes/console/-components/brand-section";
+import { BrandSection } from "#/components/brand-section";
+import {
+	invalidatePolicy,
+	patchPolicyBrandLogo,
+	useSavePolicy,
+} from "#/lib/queries";
 import { usePolicy } from "./policy";
 
 // BrandTab is the instance's 品牌: every Application's login pages show it
@@ -20,11 +23,8 @@ export function BrandTab() {
 			logoPath="/settings/brand/logo"
 			onLogo={(logo) => {
 				// The next save sends the Logo back; it must be this one.
-				client.setQueryData<Policy>(
-					policyQuery.queryKey,
-					(p) => p && { ...p, brand: { ...p.brand, logo } },
-				);
-				return client.invalidateQueries(policyQuery);
+				patchPolicyBrandLogo(client, logo);
+				return invalidatePolicy(client);
 			}}
 			save={{
 				...save,

@@ -7,8 +7,11 @@ import {
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { FormError, FormField, failed, saved } from "#/components/form";
+import { FormSheet } from "#/components/form-sheet";
 import { ItemList, PropRow } from "#/components/item-list";
+import { SectionHeading } from "#/components/section";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "#/components/ui/dialog";
@@ -23,11 +26,9 @@ import {
 } from "#/components/ui/select";
 import type { ChannelPlugin, ChannelSettings } from "#/lib/api-types";
 import { api } from "#/lib/console-api";
+import { formatDate } from "#/lib/format";
 import { channelSchema, smsLocked, testSchema } from "#/lib/login";
-import { channelsQuery } from "#/lib/queries";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
-import { FormSheet } from "#/routes/console/-components/form-sheet";
-import { SectionHeading } from "#/routes/console/-components/section";
+import { channelsQuery, invalidateChannels } from "#/lib/queries";
 import { useCan } from "#/routes/console/route";
 import { PolicyNumber, usePolicy } from "./policy";
 
@@ -55,8 +56,6 @@ const kinds = [
 		lose: "用户无法使用邮箱验证码登录。",
 	},
 ] as const;
-
-const date = (s: string) => new Date(s).toLocaleString("zh-CN");
 
 export function ChannelsTab() {
 	return (
@@ -132,7 +131,7 @@ function Channel({
 	const [testing, setTesting] = useState(false);
 	const remove = useMutation({
 		mutationFn: () => api(`/channels/${kind}`, { method: "DELETE" }),
-		onSuccess: () => client.invalidateQueries(channelsQuery),
+		onSuccess: () => invalidateChannels(client),
 		onError: failed(`停用${label}通道失败`),
 	});
 	const pluginName = plugins.find((p) => p.key === current?.plugin)?.name;
@@ -147,7 +146,9 @@ function Channel({
 			<PropRow
 				label={label}
 				hint={
-					current ? `更新于 ${date(current.updatedAt)}` : `未启用时，${lose}`
+					current
+						? `更新于 ${formatDate(current.updatedAt)}`
+						: `未启用时，${lose}`
 				}
 				actions={
 					editable &&
@@ -258,7 +259,7 @@ function ChannelForm({
 			// Toast here, not in mutate(): the form unmounts as the sheet closes.
 			saved();
 			onSaved();
-			return client.invalidateQueries(channelsQuery);
+			return invalidateChannels(client);
 		},
 	});
 	return (
@@ -360,7 +361,7 @@ function ConfigForm({
 											autoComplete={f.secret ? "new-password" : "off"}
 											placeholder={
 												setAt
-													? `已设置 · 更新于 ${date(setAt)}，留空不修改`
+													? `已设置 · 更新于 ${formatDate(setAt)}，留空不修改`
 													: ""
 											}
 										/>

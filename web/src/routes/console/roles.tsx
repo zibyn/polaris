@@ -4,7 +4,7 @@ import { createColumnHelper } from "@tanstack/react-table";
 import { DataTable, type features } from "#/components/data-table";
 import { Badge } from "#/components/ui/badge";
 import type { APIDef, RoleDef } from "#/lib/api-types";
-import { apisQuery } from "#/routes/console/apis/index";
+import { apisQuery } from "#/lib/queries";
 
 // 角色与权限 lists every API resource's Roles in one table; adding and
 // editing them stays on the API resource's own page.

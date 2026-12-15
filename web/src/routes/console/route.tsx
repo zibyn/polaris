@@ -1,7 +1,6 @@
 import {
 	type Mutation,
 	type Query,
-	queryOptions,
 	useQueryClient,
 } from "@tanstack/react-query";
 import {
@@ -78,16 +77,10 @@ import {
 } from "#/components/ui/sidebar";
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { UserAvatar } from "#/components/user-avatar";
-import type { ManagementMe } from "#/lib/api-types";
-import { APIError, api, logout } from "#/lib/console-api";
+import { APIError, logout } from "#/lib/console-api";
 import { navItems, navSections, needsTwoFactor } from "#/lib/nav";
+import { meQuery } from "#/lib/queries";
 import { GlobalSearch } from "./-components/global-search";
-
-export const meQuery = queryOptions({
-	queryKey: ["me"],
-	queryFn: () => api<ManagementMe>("/me"),
-	retry: false,
-});
 
 // Signing in is api's job: without a token it leaves for the login page
 // and never returns, so nothing below renders until there's an admin.

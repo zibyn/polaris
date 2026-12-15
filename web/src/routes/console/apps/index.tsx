@@ -8,8 +8,7 @@ import { Badge } from "#/components/ui/badge";
 import { buttonVariants } from "#/components/ui/button";
 import type { Application } from "#/lib/api-types";
 import { typeName } from "#/lib/apps";
-import { applicationsQuery } from "#/lib/queries";
-import { apisQuery } from "#/routes/console/apis/index";
+import { apisQuery, applicationsQuery } from "#/lib/queries";
 import { type Header, useCan } from "#/routes/console/route";
 import { CreateAppSheet } from "./-components/create-app";
 
