@@ -66,16 +66,15 @@ import {
 import { TabsContent } from "#/components/ui/tabs";
 import { UserAvatar } from "#/components/user-avatar";
 import { nicknameSchema } from "#/lib/account";
+import type {
+	Identifier,
+	ManagementExternalIdentity,
+	ManagementSession,
+	RoleInfo,
+	UserDetail,
+} from "#/lib/api-types";
 import { granted, toggled } from "#/lib/apis";
-import {
-	APIError,
-	api,
-	type ExternalIdentity,
-	type Identifier,
-	type RoleInfo,
-	type Session,
-	type UserDetail,
-} from "#/lib/console-api";
+import { APIError, api } from "#/lib/console-api";
 import { deviceLabel } from "#/lib/device";
 import type { Passkey } from "#/lib/passkey";
 import { applicationsQuery, invalidateUser } from "#/lib/queries";
@@ -139,7 +138,7 @@ const sessionsQuery = (sub: string) =>
 	queryOptions({
 		queryKey: ["sessions", sub],
 		queryFn: () =>
-			api<{ sessions: Session[] }>(
+			api<{ sessions: ManagementSession[] }>(
 				`/users/${encodeURIComponent(sub)}/sessions`,
 			),
 	});
@@ -157,7 +156,7 @@ const externalIdentitiesQuery = (sub: string) =>
 	queryOptions({
 		queryKey: ["external-identities", sub],
 		queryFn: () =>
-			api<{ externalIdentities: ExternalIdentity[] }>(
+			api<{ externalIdentities: ManagementExternalIdentity[] }>(
 				`/users/${encodeURIComponent(sub)}/external-identities`,
 			),
 	});
@@ -763,7 +762,7 @@ function ExternalIdentities({
 					<ItemContent className="min-w-0">
 						<ItemTitle className="font-normal">{e.name}</ItemTitle>
 						<ItemDescription className="text-[13px]">
-							{`绑定于 ${date(e.createdAt)}`}
+							{`绑定于 ${date(e.createdAt)}${e.enabled ? "" : " · 已停用"}`}
 						</ItemDescription>
 					</ItemContent>
 					{writable && (

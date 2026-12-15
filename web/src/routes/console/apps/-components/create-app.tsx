@@ -27,8 +27,9 @@ import {
 	SelectValue,
 } from "#/components/ui/select";
 import { Textarea } from "#/components/ui/textarea";
+import type { Application } from "#/lib/api-types";
 import { createSchema, m2mAPIs, typeName } from "#/lib/apps";
-import { type Application, api } from "#/lib/console-api";
+import { api } from "#/lib/console-api";
 import {
 	lines,
 	newSecrets,

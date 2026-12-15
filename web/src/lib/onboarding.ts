@@ -1,7 +1,7 @@
 // Create-Application onboarding (docs/spec/consoles.md「创建应用与接入清单」).
 // Pure TypeScript: tested with node --test. The platform only guides; it
 // isn't stored, and the create request stays {type, settings}.
-import type { Application } from "./console-api.ts";
+import type { Application } from "./api-types.ts";
 
 // redirect platforms sign in through the browser and need a callback
 // address; App and 小程序 use the direct auth API and don't.

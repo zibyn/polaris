@@ -44,8 +44,9 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "#/components/ui/tooltip";
+import type { AuditEvent, Overview } from "#/lib/api-types";
 import { ownCount } from "#/lib/apps";
-import { type AuditEvent, api, type Overview } from "#/lib/console-api";
+import { api } from "#/lib/console-api";
 import { lastRotation } from "#/lib/login";
 import { checklist, checklistDone, checklistSummary } from "#/lib/overview";
 import { applicationsQuery, channelsQuery, policyQuery } from "#/lib/queries";

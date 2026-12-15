@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
+import type { PermissionInfo } from "#/lib/api-types";
 import { matching, toggled } from "#/lib/apis";
-import type { PermissionInfo } from "#/lib/console-api";
 
 // PermissionPicker ticks a Role's Permissions: a search over key and name,
 // 全选 over what the search shows, and one row per Permission with its key.

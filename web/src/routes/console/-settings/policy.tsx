@@ -3,7 +3,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { FormField } from "#/components/form";
 import { Input } from "#/components/ui/input";
-import type { Policy } from "#/lib/console-api";
+import type { Policy } from "#/lib/api-types";
 import { numberSchema, type PolicyPlan, planPolicySave } from "#/lib/login";
 import { policyQuery, useSavePolicy } from "#/lib/queries";
 import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";

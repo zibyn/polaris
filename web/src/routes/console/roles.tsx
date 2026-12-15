@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { createColumnHelper } from "@tanstack/react-table";
 import { DataTable, type features } from "#/components/data-table";
 import { Badge } from "#/components/ui/badge";
-import type { APIDef, RoleDef } from "#/lib/console-api";
+import type { APIDef, RoleDef } from "#/lib/api-types";
 import { apisQuery } from "#/routes/console/apis/index";
 
 // 角色与权限 lists every API resource's Roles in one table; adding and

@@ -62,6 +62,12 @@ import { Slider } from "#/components/ui/slider";
 import { Switch } from "#/components/ui/switch";
 import { TabsContent } from "#/components/ui/tabs";
 import { Textarea } from "#/components/ui/textarea";
+import type {
+	Application,
+	ApplicationRoles,
+	LoginMethod,
+	TokenAuthMethod,
+} from "#/lib/api-types";
 import {
 	androidApps,
 	androidLines,
@@ -76,13 +82,7 @@ import {
 	typeWhy,
 	webhookSchema,
 } from "#/lib/apps";
-import {
-	type Application,
-	type ApplicationRoles,
-	api,
-	type LoginMethod,
-	type TokenAuthMethod,
-} from "#/lib/console-api";
+import { api } from "#/lib/console-api";
 import {
 	checklist,
 	lines,

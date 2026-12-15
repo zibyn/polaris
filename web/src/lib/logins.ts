@@ -1,6 +1,6 @@
 // A 最近登录 row in words (docs/spec/consoles.md「账号中心」). The server
 // normalizes method; this only translates it.
-import type { Login } from "./account-api.ts";
+import type { Login } from "./api-types.ts";
 import { deviceLabel } from "./device.ts";
 
 const signedInWith: Record<string, string> = {

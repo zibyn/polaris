@@ -2,7 +2,7 @@
 // TypeScript: tested with node --test.
 
 import { z } from "zod";
-import type { AuditEvent, Identifier } from "./console-api.ts";
+import type { AuditEvent, Identifier } from "./api-types.ts";
 import { kindName, query } from "./users.ts";
 
 // Part is a piece of a sentence: plain text, or a User or Application

@@ -1,6 +1,6 @@
 // User list and detail logic. Pure TypeScript: tested with node --test.
 import { z } from "zod";
-import type { Identifier } from "./console-api.ts";
+import type { Identifier } from "./api-types.ts";
 
 export const managementAPI = "urn:polaris:management-api";
 

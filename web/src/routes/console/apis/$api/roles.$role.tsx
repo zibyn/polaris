@@ -38,8 +38,9 @@ import {
 import { Label } from "#/components/ui/label";
 import { TabsContent } from "#/components/ui/tabs";
 import { UserAvatar } from "#/components/user-avatar";
+import type { APIDef, RoleDef, User } from "#/lib/api-types";
 import { toggled } from "#/lib/apis";
-import { type APIDef, api, type RoleDef, type User } from "#/lib/console-api";
+import { api } from "#/lib/console-api";
 import { applicationsQuery } from "#/lib/queries";
 import { primaryIdentifier } from "#/lib/users";
 import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";

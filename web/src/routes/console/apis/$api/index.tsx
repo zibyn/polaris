@@ -40,19 +40,14 @@ import {
 } from "#/components/ui/item";
 import { Label } from "#/components/ui/label";
 import { TabsContent } from "#/components/ui/tabs";
+import type { APIDef, Application, RoleDef } from "#/lib/api-types";
 import {
 	defaultFor,
 	permissionSchema,
 	roleSchema,
 	rolesWith,
 } from "#/lib/apis";
-import {
-	type APIDef,
-	type Application,
-	api,
-	apiPath,
-	type RoleDef,
-} from "#/lib/console-api";
+import { api, apiPath } from "#/lib/console-api";
 import { applicationsQuery } from "#/lib/queries";
 import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
 import { FormSheet } from "#/routes/console/-components/form-sheet";

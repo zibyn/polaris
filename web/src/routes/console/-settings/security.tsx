@@ -7,7 +7,8 @@ import {
 import { failed } from "#/components/form";
 import { ItemList, PropRow } from "#/components/item-list";
 import { Button } from "#/components/ui/button";
-import { api, type SigningKey } from "#/lib/console-api";
+import type { SigningKey } from "#/lib/api-types";
+import { api } from "#/lib/console-api";
 import { lastRotation, rotatedRecently } from "#/lib/login";
 import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
 import { Section } from "#/routes/console/-components/section";

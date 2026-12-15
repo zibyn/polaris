@@ -6,8 +6,9 @@ import { FormField, failed, saved } from "#/components/form";
 import { Star } from "#/components/star";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
+import type { ManagementBrand } from "#/lib/api-types";
 import { brandSchema, logoProblem } from "#/lib/brand";
-import { api, type Brand } from "#/lib/console-api";
+import { api } from "#/lib/console-api";
 import { SaveBar, Section } from "./section";
 
 // BrandSection edits a 品牌 (ADR 0028): the instance's, or an Application's
@@ -24,14 +25,14 @@ export function BrandSection({
 	save,
 }: {
 	intro: string;
-	brand?: Brand;
+	brand?: ManagementBrand;
 	editable: boolean;
 	follows: string; // what an empty item shows instead
 	followsColor?: string; // what an empty 主色 shows, when not follows
 	logoPath: string; // the Management API path its Logo uploads to
 	onLogo: (logo: string | undefined) => Promise<unknown>; // after an upload or removal
 	save: {
-		mutate: (b: Brand, o: { onSuccess: () => void }) => void;
+		mutate: (b: ManagementBrand, o: { onSuccess: () => void }) => void;
 		isPending: boolean;
 		error: Error | null;
 	};

@@ -4,7 +4,7 @@ import type {
 	AndroidApp,
 	Application,
 	ApplicationSettings,
-} from "./console-api.ts";
+} from "./api-types.ts";
 import { lines } from "./onboarding.ts";
 
 // onlyBuiltin reports whether the list holds nothing but built-in

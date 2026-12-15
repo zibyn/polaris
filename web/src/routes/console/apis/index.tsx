@@ -12,8 +12,9 @@ import { FormError, FormField } from "#/components/form";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
+import type { APIDef } from "#/lib/api-types";
 import { apiSchema } from "#/lib/apis";
-import { type APIDef, api, apiPath } from "#/lib/console-api";
+import { api, apiPath } from "#/lib/console-api";
 import { FormSheet } from "#/routes/console/-components/form-sheet";
 import { useCan } from "#/routes/console/route";
 
