@@ -526,6 +526,47 @@ func (e *env) createPending(identifier, password string, out any) int {
 		map[string]string{"identifier": identifier, "password": password}, out)
 }
 
+// 建号与 user.created 审计在同一事务: 审计写不进去时建号回滚, 响应报错.
+func TestCreateUserRollsBackWhenAuditFails(t *testing.T) {
+	e := start(t)
+	e.mailer()
+	owner := e.token(e.owner, nil)
+	var before struct{ Users []user }
+	if code := e.get(owner, "/users", &before); code != 200 {
+		t.Fatalf("list users: %d", code)
+	}
+	if _, err := e.pool.Exec(context.Background(), `
+		CREATE FUNCTION reject_user_created() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.event = 'user.created' THEN RAISE EXCEPTION 'audit unavailable'; END IF;
+			RETURN NEW;
+		END;
+		$$;
+		CREATE TRIGGER reject_user_created BEFORE INSERT ON audit_log
+		FOR EACH ROW EXECUTE FUNCTION reject_user_created()`); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []map[string]any{
+		{"identifier": "pending@example.com", "password": "password1"},
+		{"identifier": "invited@example.com", "invite": true},
+		{"identifier": "imported@example.com"},
+	} {
+		if code := e.call("POST", owner, "/users", body, nil); code < 500 {
+			t.Errorf("%v: %d, want 5xx", body, code)
+		}
+	}
+	var after struct{ Users []user }
+	if code := e.get(owner, "/users", &after); code != 200 {
+		t.Fatalf("list users: %d", code)
+	}
+	if len(after.Users) != len(before.Users) {
+		t.Errorf("%d Users after failed audits, want %d", len(after.Users), len(before.Users))
+	}
+	if got := e.events("event=user.created"); len(got) != 0 {
+		t.Errorf("user.created events left behind: %+v", got)
+	}
+}
+
 // 管理员创建 User (ADR 0016): 需要 users:write, 接受手机号 / 邮箱 / 用户名
 // 任一标识符, 建出的 User 处于待激活并在管理 API 的读取里可见。
 func TestAdminCreatesAPendingUser(t *testing.T) {
@@ -623,8 +664,7 @@ func TestAdminCreatesAPendingUser(t *testing.T) {
 	if len(mine) != 1 || mine[0].Detail["by"] != e.owner || mine[0].Detail["byType"] != "user" {
 		t.Errorf("the first User's audit: %+v", mine)
 	}
-	// 每个新建的 User 一条 user.created, 而且只此一条: 自审的那条不再走
-	// 通用审计, 否则每次创建会记两条.
+	// 每个新建的 User 一条 user.created, 而且只此一条: 建号事务只写一次.
 	if got := e.events("event=user.created"); len(got) != 3 {
 		t.Errorf("%d user.created events, want 3: %+v", len(got), got)
 	}

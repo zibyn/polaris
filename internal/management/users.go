@@ -8,10 +8,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/zibyn/polaris/internal/audit"
-	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/profile"
 	"github.com/zibyn/polaris/internal/twofactor"
@@ -79,11 +77,11 @@ func (s *Service) createUser(ctx context.Context, in *createUserInput) (*createU
 	var err error
 	switch {
 	case b.Invite:
-		sub, err = s.ids.CreateInvitedUser(ctx, b.Identifier)
+		sub, err = s.ids.CreateInvitedUser(ctx, b.Identifier, callerActor(ctx))
 	case b.Password != "":
-		sub, err = s.ids.CreatePendingUser(ctx, b.Identifier, b.Password)
+		sub, err = s.ids.CreatePendingUser(ctx, b.Identifier, b.Password, callerActor(ctx))
 	default:
-		sub, err = s.ids.CreateUser(ctx, b.Identifier, b.PasswordHash)
+		sub, err = s.ids.CreateUser(ctx, b.Identifier, b.PasswordHash, callerActor(ctx))
 	}
 	// ErrIdentifierTaken is itself an identity.Invalid, so it is named first:
 	// a taken Identifier is a 409, not the 422 the other Invalid errors get.
@@ -94,12 +92,6 @@ func (s *Service) createUser(ctx context.Context, in *createUserInput) (*createU
 	case errors.As(err, &bad):
 		return nil, huma.Error422UnprocessableEntity(bad.Error())
 	case err != nil:
-		return nil, err
-	}
-	// The generic audit only records path parameters, and this write has
-	// none: audited here, with the User it made.
-	detail := callerActor(ctx).Detail(nil)
-	if err := s.q.Audit(ctx, sqlc.AuditParams{Event: "user.created", Sub: pgtype.Text{String: sub, Valid: true}, Detail: detail}); err != nil {
 		return nil, err
 	}
 	if in.Body.Invite {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/identity"
 )
 
@@ -15,7 +16,7 @@ import (
 func (e *env) createPending(identifier, password string) string {
 	e.t.Helper()
 	e.bootstrap("owner", "password1") // 引导关掉, 密码登录开着的实例
-	sub, err := e.ids.CreatePendingUser(context.Background(), identifier, password)
+	sub, err := e.ids.CreatePendingUser(context.Background(), identifier, password, audit.System)
 	if err != nil {
 		e.t.Fatal(err)
 	}

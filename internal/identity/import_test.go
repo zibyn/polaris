@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/zibyn/polaris/internal/audit"
 )
 
 // 导入 User (ADR 0033): 只带标识符或再加原密码哈希, 建出的是正常 User;
@@ -25,7 +27,7 @@ func TestCreateUserImports(t *testing.T) {
 	}
 
 	// 标识符而已: 正常 User, 没有密码, 凭验证码登录。
-	sub, err := s.CreateUser(ctx, "Alice@Example.com", "")
+	sub, err := s.CreateUser(ctx, "Alice@Example.com", "", audit.System)
 	if err != nil {
 		t.Fatalf("email alone: %v", err)
 	}
@@ -36,7 +38,7 @@ func TestCreateUserImports(t *testing.T) {
 		t.Errorf("a password out of nowhere: %v", err)
 	}
 	// 用户名不带哈希没有任何登录途径。
-	if _, err := s.CreateUser(ctx, "bob", ""); !errors.Is(err, ErrUsernameNeedsHash) {
+	if _, err := s.CreateUser(ctx, "bob", "", audit.System); !errors.Is(err, ErrUsernameNeedsHash) {
 		t.Errorf("username alone: %v", err)
 	}
 
@@ -46,7 +48,7 @@ func TestCreateUserImports(t *testing.T) {
 		t.Fatal(err)
 	}
 	bc := "$2y$" + string(b[4:])
-	sub, err = s.CreateUser(ctx, "bob", bc)
+	sub, err = s.CreateUser(ctx, "bob", bc, audit.System)
 	if err != nil {
 		t.Fatalf("username + bcrypt: %v", err)
 	}
@@ -74,7 +76,7 @@ func TestCreateUserImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub, err = s.CreateUser(ctx, "carol@example.com", a)
+	sub, err = s.CreateUser(ctx, "carol@example.com", a, audit.System)
 	if err != nil {
 		t.Fatalf("argon2id: %v", err)
 	}
@@ -93,11 +95,11 @@ func TestCreateUserImports(t *testing.T) {
 		"$argon2id$v=19$m=4194304,t=2,p=1$c2FsdA$a2V5", // 4 GiB per sign-in
 		"$2b$31$" + strings.Repeat("a", 53),            // bcrypt cost 31
 	} {
-		if _, err := s.CreateUser(ctx, "dave@example.com", h); !errors.Is(err, ErrPasswordHash) {
+		if _, err := s.CreateUser(ctx, "dave@example.com", h, audit.System); !errors.Is(err, ErrPasswordHash) {
 			t.Errorf("%q: %v, want ErrPasswordHash", h, err)
 		}
 	}
-	if _, err := s.CreateUser(ctx, "alice@example.com", ""); !errors.Is(err, ErrIdentifierTaken) {
+	if _, err := s.CreateUser(ctx, "alice@example.com", "", audit.System); !errors.Is(err, ErrIdentifierTaken) {
 		t.Errorf("taken: %v", err)
 	}
 	if after := countUsers(t, s); after != before {

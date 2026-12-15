@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/dbtest"
@@ -351,7 +352,7 @@ func TestCreatePendingUser(t *testing.T) {
 	ctx := context.Background()
 	owner(t, s) // 密码登录开着, 且实例已引导
 
-	sub, err := s.CreatePendingUser(ctx, "Alice@Example.com ", "password1")
+	sub, err := s.CreatePendingUser(ctx, "Alice@Example.com ", "password1", audit.User("ADMIN"))
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -368,7 +369,7 @@ func TestCreatePendingUser(t *testing.T) {
 	// 照常拿业务 API 的默认 Role, 与其它创建途径一致 (rbac.md). 默认 Role
 	// 只在创建时授予, 所以先建一条再建第二个 User 比。
 	defaultRole(t, s, "member")
-	withRole, err := s.CreatePendingUser(ctx, "dave@example.com", "password1")
+	withRole, err := s.CreatePendingUser(ctx, "dave@example.com", "password1", audit.User("ADMIN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,17 +378,17 @@ func TestCreatePendingUser(t *testing.T) {
 	}
 
 	// 手机号与用户名同样接受; 用户名不要求 @ 或 +, 走 ParseIdentifier 会失败.
-	if _, err := s.CreatePendingUser(ctx, "13800001111", "password1"); err != nil {
+	if _, err := s.CreatePendingUser(ctx, "13800001111", "password1", audit.User("ADMIN")); err != nil {
 		t.Errorf("phone: %v", err)
 	}
-	if _, err := s.CreatePendingUser(ctx, "bob", "password1"); err != nil {
+	if _, err := s.CreatePendingUser(ctx, "bob", "password1", audit.User("ADMIN")); err != nil {
 		t.Errorf("username: %v", err)
 	}
 
 	// 已被占用的标识符: 明确错误, 且不留下半个 User.
 	before := countUsers(t, s)
 	for _, id := range []string{"alice@example.com", "13800001111", "bob"} {
-		if _, err := s.CreatePendingUser(ctx, id, "password1"); !errors.Is(err, ErrIdentifierTaken) {
+		if _, err := s.CreatePendingUser(ctx, id, "password1", audit.User("ADMIN")); !errors.Is(err, ErrIdentifierTaken) {
 			t.Errorf("%q: %v, want ErrIdentifierTaken", id, err)
 		}
 	}
@@ -396,11 +397,178 @@ func TestCreatePendingUser(t *testing.T) {
 	}
 
 	// 密码规则沿用现有; 标识符不认识时明确拒绝.
-	if _, err := s.CreatePendingUser(ctx, "carol@example.com", "short"); !errors.Is(err, ErrPasswordTooShort) {
+	if _, err := s.CreatePendingUser(ctx, "carol@example.com", "short", audit.User("ADMIN")); !errors.Is(err, ErrPasswordTooShort) {
 		t.Errorf("short password: %v", err)
 	}
-	if _, err := s.CreatePendingUser(ctx, "not an identifier", "password1"); !errors.Is(err, ErrCreateIdentifier) {
+	if _, err := s.CreatePendingUser(ctx, "not an identifier", "password1", audit.User("ADMIN")); !errors.Is(err, ErrCreateIdentifier) {
 		t.Errorf("bad identifier: %v", err)
+	}
+}
+
+// 三种建号入口都在建号事务里写 user.created, detail 的 by/byType 是传入的操作人.
+func TestCreateWritesUserCreatedAudit(t *testing.T) {
+	s := setup(t)
+	ctx := context.Background()
+	owner(t, s)
+
+	cases := []struct {
+		name string
+		by   audit.Actor
+		make func(audit.Actor) (string, error)
+	}{
+		{
+			name: "pending",
+			by:   audit.User("ADMIN"),
+			make: func(by audit.Actor) (string, error) {
+				return s.CreatePendingUser(ctx, "pending@example.com", "password1", by)
+			},
+		},
+		{
+			name: "invited",
+			by:   audit.Application("import-app"),
+			make: func(by audit.Actor) (string, error) {
+				return s.CreateInvitedUser(ctx, "invited@example.com", by)
+			},
+		},
+		{
+			name: "imported",
+			by:   audit.System,
+			make: func(by audit.Actor) (string, error) {
+				return s.CreateUser(ctx, "imported@example.com", "", by)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sub, err := tc.make(tc.by)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := s.pool.Query(ctx, "SELECT detail FROM audit_log WHERE event = 'user.created' AND sub = $1", sub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var got []map[string]any
+			for rows.Next() {
+				var detail map[string]any
+				if err := rows.Scan(&detail); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, detail)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			wantType := any(nil)
+			if tc.by.Type != "" {
+				wantType = tc.by.Type
+			}
+			if len(got) != 1 {
+				t.Fatalf("%d user.created events, want 1: %+v", len(got), got)
+			}
+			if got[0]["by"] != tc.by.ID || got[0]["byType"] != wantType {
+				t.Errorf("user.created detail = %+v, want by %q, byType %v", got[0], tc.by.ID, wantType)
+			}
+		})
+	}
+}
+
+// 建号与 user.created 审计同事务: 建号失败不留审计, 审计写不进去连账号也回滚.
+func TestCreateAuditSharesTheCreationTransaction(t *testing.T) {
+	s := setup(t)
+	ctx := context.Background()
+	owner(t, s)
+	by := audit.User("ADMIN")
+
+	if _, err := s.CreatePendingUser(ctx, "taken@example.com", "password1", by); err != nil {
+		t.Fatal(err)
+	}
+	beforeUsers := countUsers(t, s)
+	beforeAudits := audited(t, s, "user.created")
+	if beforeAudits != 1 {
+		t.Fatalf("%d user.created events after one create, want 1", beforeAudits)
+	}
+	failed := []struct {
+		name string
+		make func() error
+	}{
+		{"duplicate pending", func() error {
+			_, err := s.CreatePendingUser(ctx, "taken@example.com", "password1", by)
+			return err
+		}},
+		{"short password", func() error {
+			_, err := s.CreatePendingUser(ctx, "short@example.com", "short", by)
+			return err
+		}},
+		{"bad identifier", func() error {
+			_, err := s.CreatePendingUser(ctx, "not an identifier", "password1", by)
+			return err
+		}},
+		{"duplicate invited", func() error {
+			_, err := s.CreateInvitedUser(ctx, "taken@example.com", by)
+			return err
+		}},
+		{"duplicate imported", func() error {
+			_, err := s.CreateUser(ctx, "taken@example.com", "", by)
+			return err
+		}},
+		{"username alone", func() error {
+			_, err := s.CreateUser(ctx, "nobody", "", by)
+			return err
+		}},
+	}
+	for _, tc := range failed {
+		if err := tc.make(); err == nil {
+			t.Errorf("%s: succeeded", tc.name)
+		}
+	}
+	if after := countUsers(t, s); after != beforeUsers {
+		t.Errorf("%d Users after failed creates, want %d", after, beforeUsers)
+	}
+	if after := audited(t, s, "user.created"); after != beforeAudits {
+		t.Errorf("%d user.created events after failed creates, want %d", after, beforeAudits)
+	}
+
+	// 审计插入失败时, 账号也不能提交.
+	if _, err := s.pool.Exec(ctx, `
+		CREATE FUNCTION reject_user_created() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.event = 'user.created' THEN RAISE EXCEPTION 'audit unavailable'; END IF;
+			RETURN NEW;
+		END;
+		$$;
+		CREATE TRIGGER reject_user_created BEFORE INSERT ON audit_log
+		FOR EACH ROW EXECUTE FUNCTION reject_user_created()`); err != nil {
+		t.Fatal(err)
+	}
+	atomic := []struct {
+		name string
+		make func() error
+	}{
+		{"pending", func() error {
+			_, err := s.CreatePendingUser(ctx, "rolled-back-pending@example.com", "password1", by)
+			return err
+		}},
+		{"invited", func() error {
+			_, err := s.CreateInvitedUser(ctx, "rolled-back-invited@example.com", by)
+			return err
+		}},
+		{"imported", func() error {
+			_, err := s.CreateUser(ctx, "rolled-back-imported@example.com", "", by)
+			return err
+		}},
+	}
+	for _, tc := range atomic {
+		if err := tc.make(); err == nil {
+			t.Errorf("%s: create succeeded although its audit failed", tc.name)
+		}
+	}
+	if after := countUsers(t, s); after != beforeUsers {
+		t.Errorf("%d Users left behind by a failed audit, want %d", after, beforeUsers)
+	}
+	if after := audited(t, s, "user.created"); after != beforeAudits {
+		t.Errorf("%d user.created events after failed audits, want %d", after, beforeAudits)
 	}
 }
 
@@ -411,7 +579,7 @@ func TestSetPasswordIfPendingActivates(t *testing.T) {
 	ctx := context.Background()
 	owner(t, s)
 
-	sub, err := s.CreatePendingUser(ctx, "alice@example.com", "password1")
+	sub, err := s.CreatePendingUser(ctx, "alice@example.com", "password1", audit.User("ADMIN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +612,7 @@ func TestSetPasswordIfPendingActivates(t *testing.T) {
 	}
 
 	// 密码规则同样适用.
-	other, _ := s.CreatePendingUser(ctx, "bob@example.com", "password1")
+	other, _ := s.CreatePendingUser(ctx, "bob@example.com", "password1", audit.User("ADMIN"))
 	if err := s.SetPasswordIfPending(ctx, other, "short"); !errors.Is(err, ErrPasswordTooShort) {
 		t.Errorf("short: %v", err)
 	}
@@ -459,7 +627,7 @@ func TestDisabledBeatsPending(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
 	owner(t, s)
-	sub, err := s.CreatePendingUser(ctx, "alice@example.com", "password1")
+	sub, err := s.CreatePendingUser(ctx, "alice@example.com", "password1", audit.User("ADMIN"))
 	if err != nil {
 		t.Fatal(err)
 	}

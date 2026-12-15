@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/sqlc"
@@ -347,7 +348,7 @@ func isFKViolation(err error) bool {
 // an Identifier and an initial password of the admin's choosing, in 待激活.
 // The Identifier is stored as verified, so it can also receive codes; the
 // password is hashed here, never in the caller.
-func (s *Store) CreatePendingUser(ctx context.Context, identifier, password string) (string, error) {
+func (s *Store) CreatePendingUser(ctx context.Context, identifier, password string, by audit.Actor) (string, error) {
 	if utf8.RuneCountInString(password) < 8 {
 		return "", ErrPasswordTooShort
 	}
@@ -359,7 +360,7 @@ func (s *Store) CreatePendingUser(ctx context.Context, identifier, password stri
 	if err != nil {
 		return "", err
 	}
-	return s.create(ctx, kind, value, true, func(q *sqlc.Queries, sub string) error {
+	return s.create(ctx, kind, value, true, by, func(q *sqlc.Queries, sub string) error {
 		return q.SetPassword(ctx, sqlc.SetPasswordParams{UserID: sub, Hash: hash})
 	})
 }
@@ -367,7 +368,7 @@ func (s *Store) CreatePendingUser(ctx context.Context, identifier, password stri
 // CreateInvitedUser makes a User for an admin to invite (ADR 0016): one email
 // Identifier, in 待激活, with no credential at all — the invite link is the
 // only way in until they set their own password.
-func (s *Store) CreateInvitedUser(ctx context.Context, identifier string) (string, error) {
+func (s *Store) CreateInvitedUser(ctx context.Context, identifier string, by audit.Actor) (string, error) {
 	kind, value, err := ParseCreateIdentifier(identifier)
 	if err != nil {
 		return "", err
@@ -377,7 +378,7 @@ func (s *Store) CreateInvitedUser(ctx context.Context, identifier string) (strin
 	}
 	// No credential to write: an invited User has nothing to sign in with
 	// until the link is accepted.
-	return s.create(ctx, kind, value, true, func(*sqlc.Queries, string) error { return nil })
+	return s.create(ctx, kind, value, true, by, func(*sqlc.Queries, string) error { return nil })
 }
 
 // ErrUsernameNeedsHash: a username alone is no way in — it takes no codes.
@@ -387,7 +388,7 @@ const ErrUsernameNeedsHash Invalid = "只有用户名时须附带密码哈希,�
 // users (ADR 0033): one Identifier, taken as verified, and optionally
 // the password hash they had there, argon2id or bcrypt, which the first
 // sign-in with it turns into argon2id.
-func (s *Store) CreateUser(ctx context.Context, identifier, hash string) (string, error) {
+func (s *Store) CreateUser(ctx context.Context, identifier, hash string, by audit.Actor) (string, error) {
 	kind, value, err := ParseCreateIdentifier(identifier)
 	if err != nil {
 		return "", err
@@ -399,7 +400,7 @@ func (s *Store) CreateUser(ctx context.Context, identifier, hash string) (string
 	} else if err := checkImportedHash(hash); err != nil {
 		return "", err
 	}
-	return s.create(ctx, kind, value, false, func(q *sqlc.Queries, sub string) error {
+	return s.create(ctx, kind, value, false, by, func(q *sqlc.Queries, sub string) error {
 		if hash == "" {
 			return nil
 		}
@@ -408,9 +409,10 @@ func (s *Store) CreateUser(ctx context.Context, identifier, hash string) (string
 }
 
 // create makes a User with one Identifier, 待激活 if pending, running write
-// for the credential in the same transaction: a User never outlives a failed
-// Identifier.
-func (s *Store) create(ctx context.Context, kind, value string, pending bool, write func(*sqlc.Queries, string) error) (string, error) {
+// for the credential and writing user.created in the same transaction: a User
+// never outlives a failed Identifier and never exists without its audit.
+// Audited as done by by.
+func (s *Store) create(ctx context.Context, kind, value string, pending bool, by audit.Actor, write func(*sqlc.Queries, string) error) (string, error) {
 	sub := rand.Text()
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
@@ -426,12 +428,14 @@ func (s *Store) create(ctx context.Context, kind, value string, pending bool, wr
 		if err := write(q, sub); err != nil {
 			return err
 		}
-		if !pending {
-			return nil
+		if pending {
+			// CreateUser leaves the User active (it means "signed up"), so this
+			// is the step that makes them 待激活.
+			if err := q.SetUserPending(ctx, sub); err != nil {
+				return err
+			}
 		}
-		// CreateUser leaves the User active (it means "signed up"), so this
-		// is the step that makes them 待激活.
-		return q.SetUserPending(ctx, sub)
+		return q.Audit(ctx, sqlc.AuditParams{Event: "user.created", Sub: pgtype.Text{String: sub, Valid: true}, Detail: by.Detail(nil)})
 	})
 	return sub, err
 }

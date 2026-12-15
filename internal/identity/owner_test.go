@@ -42,7 +42,7 @@ func TestPendingOwnerDoesNotCount(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
 	root := owner(t, s)
-	pending, err := s.CreatePendingUser(ctx, "pending@example.com", "password1")
+	pending, err := s.CreatePendingUser(ctx, "pending@example.com", "password1", audit.User(root))
 	if err != nil {
 		t.Fatal(err)
 	}

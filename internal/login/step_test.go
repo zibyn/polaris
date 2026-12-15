@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/dbtest"
@@ -55,7 +56,7 @@ func TestNextStep(t *testing.T) {
 	}
 	pending := func(t *testing.T) string {
 		t.Helper()
-		sub, err := s.ids.CreatePendingUser(ctx, unique("pending"), "password1")
+		sub, err := s.ids.CreatePendingUser(ctx, unique("pending"), "password1", audit.System)
 		if err != nil {
 			t.Fatal(err)
 		}

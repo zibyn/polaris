@@ -16,7 +16,7 @@ import (
 func (e *env) invited(identifier string) (sub, token string) {
 	e.t.Helper()
 	ctx := context.Background()
-	sub, err := e.ids.CreateInvitedUser(ctx, identifier)
+	sub, err := e.ids.CreateInvitedUser(ctx, identifier, audit.System)
 	if err != nil {
 		e.t.Fatal(err)
 	}

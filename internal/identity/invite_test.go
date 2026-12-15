@@ -16,7 +16,7 @@ func TestInviteMintsAcceptsAndReplaces(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
 
-	sub, err := s.CreateInvitedUser(ctx, "Alice@Example.com")
+	sub, err := s.CreateInvitedUser(ctx, "Alice@Example.com", audit.User("ADMIN"))
 	if err != nil {
 		t.Fatalf("create invited User: %q %v", sub, err)
 	}
@@ -87,7 +87,7 @@ func TestInviteAcceptsForAnActiveUser(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
 
-	sub, err := s.CreatePendingUser(ctx, "bob@example.com", "initial-password")
+	sub, err := s.CreatePendingUser(ctx, "bob@example.com", "initial-password", audit.User("ADMIN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestInviteAcceptsForAnActiveUser(t *testing.T) {
 func TestInviteExpiresAndRevokes(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
-	sub, err := s.CreateInvitedUser(ctx, "carol@example.com")
+	sub, err := s.CreateInvitedUser(ctx, "carol@example.com", audit.User("ADMIN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestInviteExpiresAndRevokes(t *testing.T) {
 func TestInviteRejectsAShortPasswordWithoutSpendingTheLink(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
-	sub, _ := s.CreateInvitedUser(ctx, "dave@example.com")
+	sub, _ := s.CreateInvitedUser(ctx, "dave@example.com", audit.User("ADMIN"))
 	token, _, _ := s.MintInvite(ctx, sub)
 	if _, err := s.AcceptInvite(ctx, token, "short"); !errors.Is(err, ErrPasswordTooShort) {
 		t.Fatalf("short password: %v", err)
@@ -161,10 +161,10 @@ func TestInviteIsEmailOnly(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
 
-	if _, err := s.CreateInvitedUser(ctx, "+8613800001111"); !errors.Is(err, ErrInviteNeedsEmail) {
+	if _, err := s.CreateInvitedUser(ctx, "+8613800001111", audit.User("ADMIN")); !errors.Is(err, ErrInviteNeedsEmail) {
 		t.Errorf("inviting a phone number: %v, want ErrInviteNeedsEmail", err)
 	}
-	sub, err := s.CreatePendingUser(ctx, "erin", "initial-password")
+	sub, err := s.CreatePendingUser(ctx, "erin", "initial-password", audit.User("ADMIN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestInviteIsEmailOnly(t *testing.T) {
 func TestInviteRefusesADisabledUserWithoutSpendingIt(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
-	sub, _ := s.CreateInvitedUser(ctx, "frank@example.com")
+	sub, _ := s.CreateInvitedUser(ctx, "frank@example.com", audit.User("ADMIN"))
 	token, _, _ := s.MintInvite(ctx, sub)
 	if _, err := s.pool.Exec(ctx, "UPDATE users SET disabled_at = now() WHERE id = $1", sub); err != nil {
 		t.Fatal(err)
@@ -198,8 +198,8 @@ func TestInviteRefusesADisabledUserWithoutSpendingIt(t *testing.T) {
 func TestDeleteExpiredInvitesDropsOnlyTheOldOnes(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
-	old, _ := s.CreateInvitedUser(ctx, "old@example.com")
-	fresh, _ := s.CreateInvitedUser(ctx, "fresh@example.com")
+	old, _ := s.CreateInvitedUser(ctx, "old@example.com", audit.User("ADMIN"))
+	fresh, _ := s.CreateInvitedUser(ctx, "fresh@example.com", audit.User("ADMIN"))
 	oldToken, _, _ := s.MintInvite(ctx, old)
 	freshToken, _, _ := s.MintInvite(ctx, fresh)
 	if _, err := s.pool.Exec(ctx, "UPDATE invites SET expires_at = now() - interval '1 second' WHERE user_id = $1", old); err != nil {
