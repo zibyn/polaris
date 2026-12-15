@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
+import { deriveKey, seal } from "./cookies.ts";
 import { createPolaris } from "./index.ts";
 import { appURL, Browser } from "./testing/browser.ts";
 import {
@@ -88,6 +89,78 @@ test("the session user has the User's claims, not the token's protocol claims", 
 			`${claim} is a protocol claim, not the user's`,
 		);
 	}
+});
+
+test("a session cookie from an older SDK has its protocol claims removed", async () => {
+	const secret = "a-secret-of-at-least-thirty-two-characters";
+	const polaris = createPolaris({
+		issuer: op.issuer,
+		clientId,
+		clientSecret,
+		baseURL: appURL,
+		secret,
+	});
+	const browser = new Browser(polaris.handler);
+	const tokenNow = Math.floor(Date.now() / 1000);
+	browser.cookies.set(
+		"polaris.session",
+		await seal(
+			{
+				at: "legacy-access-token",
+				rt: "rt-legacy",
+				expiresAt: tokenNow + 600,
+				user: {
+					sub: "user-1",
+					name: "Ada",
+					iss: op.issuer,
+					aud: clientId,
+					exp: tokenNow + 600,
+					iat: tokenNow,
+					nonce: "n",
+					sid: "sess-1",
+					amr: ["pwd"],
+					auth_time: tokenNow,
+					acr: "urn:polaris:test",
+				},
+			},
+			await deriveKey(secret),
+			3600,
+		),
+	);
+	const protocol = [
+		"iss",
+		"aud",
+		"exp",
+		"iat",
+		"nonce",
+		"sid",
+		"amr",
+		"auth_time",
+		"acr",
+	];
+	for (const session of [
+		(await polaris.getSession(browser.request("/"))).session,
+		(
+			await polaris.getSession(browser.request("/").headers, {
+				readOnly: true,
+			})
+		).session,
+	]) {
+		assert.ok(session);
+		assert.equal(session.user.sub, "user-1");
+		assert.equal(session.user.name, "Ada");
+		for (const claim of protocol) {
+			assert.equal(
+				Object.hasOwn(session.user, claim),
+				false,
+				`${claim} is a protocol claim, not the user's`,
+			);
+		}
+	}
+	const body = await (
+		await polaris.handler(browser.request("/auth/session"))
+	).json();
+	assert.deepEqual(body.user, { sub: "user-1", name: "Ada" });
 });
 
 test("an access token with more than 30 seconds left is not refreshed", async () => {
@@ -218,6 +291,34 @@ test("logout clears the cookie and goes to RP-Initiated Logout without an ID tok
 	assert.equal(loc.searchParams.get("post_logout_redirect_uri"), appURL);
 	assert.equal(loc.searchParams.has("id_token_hint"), false);
 	assert.equal((await polaris.getSession(browser.request("/"))).session, null);
+});
+
+test("logout still clears the cookie and returns to baseURL when discovery fails", async () => {
+	const unavailable = await startFakeOP();
+	const config = {
+		issuer: unavailable.issuer,
+		clientId,
+		clientSecret,
+		baseURL: appURL,
+		secret: "a-secret-of-at-least-thirty-two-characters",
+	};
+	const browser = new Browser(createPolaris(config).handler);
+	await signIn(browser);
+	await unavailable.close();
+
+	// A fresh instance has no discovery cache, as after a restart.
+	const restarted = createPolaris(config);
+	const res = await restarted.handler(
+		browser.request("/auth/logout", { method: "POST" }),
+	);
+	browser.store(res.headers);
+	assert.equal(res.status, 302);
+	assert.equal(browser.cookies.has("polaris.session"), false);
+	assert.equal(res.headers.get("location"), appURL);
+	assert.equal(
+		(await restarted.getSession(browser.request("/"))).session,
+		null,
+	);
 });
 
 test("returnTo only goes to a path on this site", async () => {
