@@ -2,11 +2,15 @@ package db
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -59,8 +63,15 @@ func TestBackendAuditEventsAreInCatalog(t *testing.T) {
 		}
 	}
 
-	// Go: literal events passed as Event: in AuditParams.
-	eventField := regexp.MustCompile(`Event:\s*"([^"]+)"`)
+	// Go: literal events passed as Event: in AuditParams, or as a string
+	// literal argument to an audit-writing helper that takes the event name.
+	eventRE := regexp.MustCompile(`^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$`)
+	helpers := map[string]bool{
+		"writeAudit": true,
+		"Disable": true,
+		"auditApplication": true,
+		"replaceAvatar": true,
+	}
 	err = filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -78,9 +89,46 @@ func TestBackendAuditEventsAreInCatalog(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for _, m := range eventField.FindAllStringSubmatch(string(b), -1) {
-			found[m[1]] = path
+		file, err := parser.ParseFile(token.NewFileSet(), path, b, 0)
+		if err != nil {
+			return err
 		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.KeyValueExpr:
+				key, ok := n.Key.(*ast.Ident)
+				if !ok || key.Name != "Event" {
+					return true
+				}
+				if lit, ok := n.Value.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if v, err := strconv.Unquote(lit.Value); err == nil {
+						found[v] = path
+					}
+				}
+			case *ast.CallExpr:
+				name := ""
+				switch f := n.Fun.(type) {
+				case *ast.Ident:
+					name = f.Name
+				case *ast.SelectorExpr:
+					name = f.Sel.Name
+				}
+				if !helpers[name] {
+					return true
+				}
+				for _, arg := range n.Args {
+					lit, ok := arg.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					v, err := strconv.Unquote(lit.Value)
+					if err == nil && eventRE.MatchString(v) {
+						found[v] = path
+					}
+				}
+			}
+			return true
+		})
 		return nil
 	})
 	if err != nil {

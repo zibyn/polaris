@@ -1,6 +1,7 @@
 // API resource list and detail logic. Pure TypeScript: tested with node --test.
 import { z } from "zod";
 import type { Application, RoleDef } from "./api-types.ts";
+import { name as nameField } from "./validation.ts";
 
 // defaultFor lists the Applications using an API resource as their
 // default. While any do, it can't be deleted; while none do, its roles
@@ -17,11 +18,7 @@ export const rolesWith = (
 ) => roles.filter((r) => r.permissions.includes(permission)).length;
 
 // The rules below mirror the Management API's (internal/management/rbac.go).
-const name = z
-	.string()
-	.trim()
-	.min(1, "请输入名称。")
-	.max(64, "名称不能超过 64 个字符。");
+const name = nameField();
 
 // apiSchema checks 添加 API 资源.
 export const apiSchema = z.object({

@@ -14,7 +14,6 @@ import {
 	useParams,
 } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-import { z } from "zod";
 import { ConfirmDialog } from "#/components/confirm-dialog";
 import { FormError, failed, saved } from "#/components/form";
 import { FormSheet } from "#/components/form-sheet";
@@ -55,16 +54,19 @@ import {
 	invalidateRoles,
 	usersQuery,
 } from "#/lib/queries";
+import { tabSearch } from "#/lib/tabs";
 import { primaryIdentifier } from "#/lib/users";
 import { type Header, useCan } from "#/routes/console/route";
 
-const defaults = { tab: "permissions" } as const;
-const search = z.object({
-	tab: z
-		.enum(["permissions", "users", "applications"])
-		.default(defaults.tab)
-		.catch(defaults.tab),
-});
+const tabKeys = ["permissions", "users", "applications"] as const;
+const tabLabels: Record<(typeof tabKeys)[number], string> = {
+	permissions: "权限",
+	users: "用户",
+	applications: "应用",
+};
+const tabs = tabKeys.map((key) => [key, tabLabels[key]] as const);
+const defaults = { tab: tabKeys[0] } as const;
+const search = tabSearch(tabKeys);
 
 export const Route = createFileRoute("/console/apis/$api/roles/$role")({
 	staticData: { crumb: RoleName, useHeader },
@@ -72,12 +74,6 @@ export const Route = createFileRoute("/console/apis/$api/roles/$role")({
 	search: { middlewares: [stripSearchParams(defaults)] },
 	component: RolePage,
 });
-
-const tabs = [
-	["permissions", "权限"],
-	["users", "用户"],
-	["applications", "应用"],
-] as const;
 
 // useRole finds the API resource and its Role once the list is in.
 function useRole() {

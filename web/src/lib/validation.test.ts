@@ -70,6 +70,20 @@ test("a name is trimmed, 1 to 64 characters", () => {
 	);
 });
 
+test("a name may allow empty, still trimmed and capped", () => {
+	assert.equal(name({ allowEmpty: true }).safeParse("").success, true);
+	assert.equal(name({ allowEmpty: true }).safeParse("   ").success, true);
+	assert.deepEqual(
+		fieldErrors(
+			name({
+				allowEmpty: true,
+				tooLong: "品牌名不能超过 64 个字符。",
+			}).safeParse("a".repeat(65)),
+		),
+		{ "": "品牌名不能超过 64 个字符。" },
+	);
+});
+
 test("a password has at least 8 characters, counted as the server counts them", () => {
 	assert.equal(password().safeParse("12345678").success, true);
 	assert.equal(password().safeParse("密码123456").success, true);

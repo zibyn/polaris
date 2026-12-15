@@ -543,7 +543,7 @@ test("every catalogued event has its own sentence", () => {
 	for (const [, events] of eventGroups) {
 		for (const [event] of events) {
 			const { parts } = describe(ev({ event, ...alice }), names);
-			assert.notEqual(say(parts), `其他操作（${event}）`, event);
+			assert.notEqual(say(parts), eventName(event), event);
 		}
 	}
 });

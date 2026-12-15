@@ -22,6 +22,20 @@ test("a dark enough #rrggbb, or none, saves", () => {
 	}
 });
 
+test("a brand name may be empty but is trimmed and at most 64 characters", () => {
+	for (const name of ["", "   ", "Acme"]) {
+		assert.equal(
+			brandSchema.safeParse({ name, color: "" }).success,
+			true,
+			name,
+		);
+	}
+	assert.deepEqual(
+		errors(brandSchema.safeParse({ name: "a".repeat(65), color: "" })),
+		{ name: "品牌名不能超过 64 个字符。" },
+	);
+});
+
 test("a light colour or one not #rrggbb doesn't save", () => {
 	assert.deepEqual(
 		errors(brandSchema.safeParse({ name: "", color: "#ffff00" })),

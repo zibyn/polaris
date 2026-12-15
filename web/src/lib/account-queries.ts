@@ -1,7 +1,7 @@
 // Account center queries: keys, fetches and the invalidations its mutations
 // call. Pages call these instead of spelling keys.
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
-import { api } from "#/lib/account-api";
+import { api } from "#/lib/account-api.ts";
 import type {
 	AccountBrand,
 	AccountMe,

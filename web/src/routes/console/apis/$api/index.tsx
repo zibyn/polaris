@@ -15,7 +15,6 @@ import {
 	useParams,
 } from "@tanstack/react-router";
 import { useState } from "react";
-import { z } from "zod";
 import { ConfirmDialog } from "#/components/confirm-dialog";
 import { FormError, FormField, failed, saved } from "#/components/form";
 import { FormSheet } from "#/components/form-sheet";
@@ -52,15 +51,17 @@ import {
 	invalidateApis,
 	useAPIMutation,
 } from "#/lib/queries";
+import { tabSearch } from "#/lib/tabs";
 import { type Header, useCan } from "#/routes/console/route";
 
-const defaults = { tab: "permissions" } as const;
-const search = z.object({
-	tab: z
-		.enum(["permissions", "roles"])
-		.default(defaults.tab)
-		.catch(defaults.tab),
-});
+const tabKeys = ["permissions", "roles"] as const;
+const tabLabels: Record<(typeof tabKeys)[number], string> = {
+	permissions: "权限",
+	roles: "角色",
+};
+const tabs = tabKeys.map((key) => [key, tabLabels[key]] as const);
+const defaults = { tab: tabKeys[0] } as const;
+const search = tabSearch(tabKeys);
 
 export const Route = createFileRoute("/console/apis/$api/")({
 	staticData: { useHeader },
@@ -68,11 +69,6 @@ export const Route = createFileRoute("/console/apis/$api/")({
 	search: { middlewares: [stripSearchParams(defaults)] },
 	component: APIPage,
 });
-
-const tabs = [
-	["permissions", "权限"],
-	["roles", "角色"],
-] as const;
 
 // useAPI finds the API resource and the Applications defaulting to it,
 // once both lists are in.

@@ -19,14 +19,16 @@ export const email = (message = "请输入有效的邮箱") =>
 export const name = ({
 	required = "请输入名称。",
 	tooLong = "名称不能超过 64 个字符。",
+	allowEmpty = false,
 }: {
 	required?: string;
 	tooLong?: string;
+	allowEmpty?: boolean;
 } = {}) =>
 	z
 		.string()
 		.trim()
-		.min(1, required)
+		.refine((v) => allowEmpty || v.length > 0, required)
 		.refine((v) => [...v].length <= 64, tooLong);
 
 export const password = (message = "密码至少 8 位") =>
