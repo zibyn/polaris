@@ -38,6 +38,10 @@ when (val step = auth.verifyCode(sent.session, code)) {
     val phoneSent = auth.sendCode(phone, step.session)
     auth.verifyCode(phoneSent.session, phoneCode)
   }
+  is SignInStep.PasswordRequired -> {            // 管理员创建的待激活账号:先设置自己的密码
+    auth.setPassword(step.session, newPassword)  // 或 auth.deletePendingAccount(step.session) 注销账号
+    // 成功后继续按返回的下一步走;密码被拒抛 invalid_request,原 session 可重输
+  }
   is SignInStep.TotpRequired ->                  // User 开了两步验证;之后可能还要绑手机号
     auth.verifyTotp(step.session, totp)          // 或 auth.verifyRecoveryCode(step.session, 恢复码)
   is SignInStep.PasskeyRequired ->               // 两步验证用 Passkey;断言被拒抛 invalid_request,原 session 可再调
@@ -97,7 +101,7 @@ val auth = Polaris(config, store, passkeys = prompt)
 if (!auth.passkeysAvailable()) { /* 大陆无 GMS 的机型:隐藏 Passkey 入口 */ }
 when (auth.signInWithPasskey(terms.version)) {        // 结果同验证码登录,含 next
   SignInStep.SignedIn -> …
-  is SignInStep.PhoneRequired -> …
+  is SignInStep.PhoneRequired, is SignInStep.PasswordRequired -> …
   is SignInStep.TotpRequired, is SignInStep.PasskeyRequired, is SignInStep.TwoFactorCodeRequired, is SignInStep.TwoFactorChoice -> …
   is SignInStep.CodeSent -> Unit
 }
@@ -120,6 +124,7 @@ val passkey = auth.addPasskey()                        // 系统弹出「创建 
 
 - 登出:`auth.signOut()`,离线也会清空本地令牌。
 - 注销(应用商店要求 App 内提供入口):二次确认后让 User 重新登录一次,再调 `auth.deleteAccount()`;超过 10 分钟未登录会抛 `PolarisException.REAUTHENTICATE`。
+- 待激活账号:管理员创建的账号用初始密码登录后得到 `SignInStep.PasswordRequired`,先调 `auth.setPassword(step.session, newPassword)` 设置自己的密码(不带 PoW,成功后返回下一步或已完成);要注销时直接调 `auth.deletePendingAccount(step.session)`,成功即清空本地令牌,其他错误照常抛出。
 - 用户资料:`auth.setNickname("小明")` 改昵称(空串清除),`auth.updateProfile(ProfilePatch(name = "王小明", address = Address(locality = "上海")))` 改其他标准字段(null 不改，空串清除),`auth.uploadAvatar(bytes)` 上传头像(JPEG/PNG/WebP,≤ 5 MB,服务端裁成 512×512),`auth.removeAvatar()` 移除;都返回当前的 `Profile`。要在 ID token 里拿到这些 claim,`PolarisConfig` 的 `scope` 加上 `profile`(地址另加 `address`)。
 
 ### 自动填充验证码
