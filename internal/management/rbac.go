@@ -2,6 +2,7 @@ package management
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,7 +147,7 @@ func (s *Service) putAPI(ctx context.Context, in *struct {
 	APIPath
 	Body nameBody
 }) (*struct{}, error) {
-	if n, err := s.q.PutAPI(ctx, sqlc.PutAPIParams{Identifier: in.API, Name: in.Body.Name, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type}); err != nil {
+	if n, err := s.q.PutAPI(ctx, sqlc.PutAPIParams{Identifier: in.API, Name: in.Body.Name, Builtin: false, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type}); err != nil {
 		return nil, err
 	} else if n == 0 {
 		return nil, errBuiltin
@@ -161,7 +162,8 @@ func (s *Service) deleteAPI(ctx context.Context, in *struct {
 	if err := s.editable(ctx, in.API, false); err != nil {
 		return nil, err
 	}
-	n, err := s.q.DeleteAPI(ctx, sqlc.DeleteAPIParams{Identifier: in.API, Force: in.Force, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type})
+	n, err := s.q.DeleteAPI(ctx, sqlc.DeleteAPIParams{Identifier: in.API, Force: in.Force, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type,
+		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0})
 	switch {
 	case isFKViolation(err):
 		return nil, huma.Error409Conflict("还有 Application 以它为默认 API")
@@ -180,7 +182,7 @@ func (s *Service) putPermission(ctx context.Context, in *struct {
 	if err := s.editable(ctx, in.API, false); err != nil {
 		return nil, err
 	}
-	return nil, s.q.PutPermission(ctx, sqlc.PutPermissionParams{Api: in.API, Key: in.Key, Name: in.Body.Name, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type})
+	return nil, s.q.PutPermission(ctx, sqlc.PutPermissionParams{Api: in.API, Key: in.Key, Name: in.Body.Name, Builtin: false, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type})
 }
 
 func (s *Service) deletePermission(ctx context.Context, in *KeyPath) (*struct{}, error) {
@@ -219,7 +221,7 @@ func (s *Service) putRole(ctx context.Context, in *putRoleInput) (*struct{}, err
 	}
 	return nil, pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if n, err := q.PutRole(ctx, sqlc.PutRoleParams{Api: in.API, Key: in.Key, Name: in.Body.Name, DefaultRole: in.Body.Default}); err != nil {
+		if n, err := q.PutRole(ctx, sqlc.PutRoleParams{Api: in.API, Key: in.Key, Name: in.Body.Name, Builtin: false, DefaultRole: in.Body.Default}); err != nil {
 			return err
 		} else if n == 0 {
 			return errBuiltin
@@ -251,7 +253,8 @@ func (s *Service) deleteRole(ctx context.Context, in *struct {
 	if r.Builtin {
 		return nil, errBuiltin
 	}
-	if n, err := s.q.DeleteRole(ctx, sqlc.DeleteRoleParams{Api: in.API, Key: in.Key, Force: in.Force, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type}); err != nil {
+	if n, err := s.q.DeleteRole(ctx, sqlc.DeleteRoleParams{Api: in.API, Key: in.Key, Force: in.Force, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type,
+		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0}); err != nil {
 		return nil, err
 	} else if n == 0 {
 		return nil, huma.Error409Conflict(heldBy(r.Users, r.Applications) + ";确认后连同分配一起删除")

@@ -19,8 +19,8 @@ func TestRequireRoleTurnsAwayUsersWithoutRoles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO apis (identifier, name) VALUES ('https://track.example', 'Track');
-		INSERT INTO roles (api, key, name) VALUES ('https://track.example', 'viewer', 'V');
+	exec(`INSERT INTO apis (identifier, name, builtin) VALUES ('https://track.example', 'Track', false);
+		INSERT INTO roles (api, key, name, builtin, default_role) VALUES ('https://track.example', 'viewer', 'V', false, false);
 		UPDATE applications SET default_api = 'https://track.example', require_role = true WHERE client_id = 'rp'`)
 
 	// Hosted page: no code, a page that says why and offers 切换账号; the

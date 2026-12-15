@@ -226,7 +226,7 @@ func (a authenticator) createUserSession(w http.ResponseWriter, r *http.Request,
 	if ok && session.Subject != as.Subject {
 		// Another User on this browser: that Session ends, and its
 		// Applications get logout tokens.
-		if err := q.EndBrowserSession(r.Context(), hash(session.Token)); err != nil {
+		if err := q.EndBrowserSession(r.Context(), sqlc.EndBrowserSessionParams{IDHash: hash(session.Token), DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0}); err != nil {
 			return goidc.StatusFailure, err
 		}
 		delete(userSessionStore, session.Token)
@@ -249,7 +249,7 @@ func (a authenticator) createUserSession(w http.ResponseWriter, r *http.Request,
 // newSession signs sub in on this browser with a Polaris Session row. The
 // harness logs in any username; the User row it needs is made on first login.
 func newSession(ctx context.Context, clientID, sub string, authTime int) (userSession, error) {
-	if err := q.CreateUser(ctx, sub); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: sub, Status: "active"}); err != nil {
 		// The same username signs in for many test modules.
 		var pg *pgconn.PgError
 		if !errors.As(err, &pg) || pg.ConstraintName != "users_pkey" {

@@ -2,6 +2,7 @@ package management_test
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -14,11 +15,11 @@ func (e *env) passkey(sub, name string, used bool) string {
 	e.t.Helper()
 	var id string
 	err := e.pool.QueryRow(context.Background(), `
-		INSERT INTO passkeys (user_id, credential_id, public_key, sign_count, aaguid,
+		INSERT INTO passkeys (id, user_id, credential_id, public_key, sign_count, aaguid,
 		                      backup_eligible, backup_state, name, last_used_at)
-		VALUES ($1, decode(replace(gen_random_uuid()::text, '-', ''), 'hex'), '\x00'::bytea, 0, gen_random_uuid(),
+		VALUES ($4, $1, decode(replace(gen_random_uuid()::text, '-', ''), 'hex'), '\x00'::bytea, 0, gen_random_uuid(),
 		        true, true, $2, CASE WHEN $3 THEN now() END)
-		RETURNING id`, sub, name, used).Scan(&id)
+		RETURNING id`, sub, name, used, rand.Text()).Scan(&id)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestResetTwoFactorKeepsPasskeys(t *testing.T) {
 	e.passkey("ALICE", "工作电脑", false)
 
 	if _, err := e.pool.Exec(context.Background(),
-		`INSERT INTO totp_credentials (user_id, secret, confirmed_at) VALUES ('ALICE', '\x01', now());
+		`INSERT INTO totp_credentials (user_id, secret, confirmed_at, last_step) VALUES ('ALICE', '\x01', now(), 0);
 		INSERT INTO two_factor (user_id) VALUES ('ALICE')`); err != nil {
 		t.Fatal(err)
 	}

@@ -23,8 +23,8 @@ INSERT INTO sends (identifier, ip, sent_at) VALUES ($1, $2, $3);
 INSERT INTO sends (identifier, ip, sent_at) VALUES ('', '', $1);
 
 -- name: PutCode :exec
-INSERT INTO codes (identifier, code, expires_at) VALUES ($1, $2, $3)
-ON CONFLICT (identifier) DO UPDATE SET code = EXCLUDED.code, attempts = 0, expires_at = EXCLUDED.expires_at;
+INSERT INTO codes (identifier, code, attempts, expires_at) VALUES (@identifier, @code, @attempts, @expires_at)
+ON CONFLICT (identifier) DO UPDATE SET code = EXCLUDED.code, attempts = EXCLUDED.attempts, expires_at = EXCLUDED.expires_at;
 
 -- name: TryCode :one
 -- Counts a try before the code is compared, so parallel guesses still get

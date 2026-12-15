@@ -12,7 +12,7 @@ import (
 )
 
 const accountSession = `-- name: AccountSession :one
-SELECT s.auth_time, u.pending
+SELECT s.auth_time, (u.status = 'pending' AND u.disabled_at IS NULL)::boolean AS pending
 FROM sessions s JOIN users u ON u.id = s.user_id
 WHERE s.id = $1 AND s.user_id = $2 AND s.ended_at IS NULL AND s.lapses_at > now()
 `
@@ -102,6 +102,24 @@ func (q *Queries) LoginPaths(ctx context.Context, userID string) (LoginPathsRow,
 	return i, err
 }
 
+const ownsPasskey = `-- name: OwnsPasskey :one
+SELECT EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = $1 AND p.id = $2::text)
+`
+
+type OwnsPasskeyParams struct {
+	UserID    string
+	PasskeyID string
+}
+
+// Whether passkey_id is one of the User's Passkeys; the account center's
+// last-Passkey administrator guard answers 404, not 409, for another's.
+func (q *Queries) OwnsPasskey(ctx context.Context, arg OwnsPasskeyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, ownsPasskey, arg.UserID, arg.PasskeyID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const putPassword = `-- name: PutPassword :exec
 WITH put AS (
     INSERT INTO passwords (user_id, hash) VALUES ($1, $2)
@@ -144,8 +162,10 @@ const removeIdentifier = `-- name: RemoveIdentifier :execrows
 WITH gone AS (
     DELETE FROM identifiers WHERE user_id = $2 AND kind = $1 RETURNING user_id
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', gone.user_id, 'changed', ARRAY[$1::text])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $3::text || ':' || gone.user_id || ':' || a.client_id, a.client_id,
+           $4::text, $5::int,
+           jsonb_build_object('type', 'user.updated', 'sub', gone.user_id, 'changed', ARRAY[$1::text])
     FROM gone JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -153,13 +173,22 @@ SELECT 'identifier.removed', gone.user_id, jsonb_build_object('kind', $1::text, 
 `
 
 type RemoveIdentifierParams struct {
-	Kind   string
-	UserID string
+	Kind             string
+	UserID           string
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
 }
 
 // Audited as done by the User; queues user.updated.
 func (q *Queries) RemoveIdentifier(ctx context.Context, arg RemoveIdentifierParams) (int64, error) {
-	result, err := q.db.Exec(ctx, removeIdentifier, arg.Kind, arg.UserID)
+	result, err := q.db.Exec(ctx, removeIdentifier,
+		arg.Kind,
+		arg.UserID,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -181,24 +210,6 @@ func (q *Queries) RemovePassword(ctx context.Context, userID string) (int64, err
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const ownsPasskey = `-- name: OwnsPasskey :one
-SELECT EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = $1 AND p.id = $2::text)
-`
-
-type OwnsPasskeyParams struct {
-	UserID    string
-	PasskeyID string
-}
-
-// Whether passkey_id is one of the User's Passkeys; the account center's
-// last-Passkey administrator guard answers 404, not 409, for another's.
-func (q *Queries) OwnsPasskey(ctx context.Context, arg OwnsPasskeyParams) (bool, error) {
-	row := q.db.QueryRow(ctx, ownsPasskey, arg.UserID, arg.PasskeyID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const userAudit = `-- name: UserAudit :many

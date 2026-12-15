@@ -204,7 +204,11 @@ func (s *Service) createApplication(ctx context.Context, in *createApplicationIn
 	}
 	err := db.Retry(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := q.InsertApplication(ctx, sqlc.InsertApplicationParams{ClientID: clientID, Type: in.Body.Type, SecretHash: secretHash}); err != nil {
+		if err := q.InsertApplication(ctx, sqlc.InsertApplicationParams{
+			ClientID: clientID, Type: in.Body.Type, SecretHash: secretHash,
+			Builtin: false, RefreshTokens: true, RequireRole: false,
+			TokenAuthMethod: "client_secret_basic", Jwks: []byte(`{"keys": []}`),
+		}); err != nil {
 			return err
 		}
 		if _, err := s.saveSettings(ctx, q, clientID, in.Body.Type, &in.Body.Settings); err != nil {

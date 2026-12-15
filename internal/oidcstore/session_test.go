@@ -19,7 +19,7 @@ func TestRevokingAnAppSessionsRefreshTokenEndsIt(t *testing.T) {
 	pool, keyring := setup(t)
 	ctx := context.Background()
 	q := sqlc.New(pool)
-	if err := q.CreateUser(ctx, "ALICE"); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	s := New(pool, keyring)
@@ -53,7 +53,7 @@ func TestCreateSession(t *testing.T) {
 	s := New(pool, keyring)
 	q := sqlc.New(pool)
 	ctx := WithDevice(context.Background(), "203.0.113.7", "Firefox")
-	if err := q.CreateUser(ctx, "ALICE"); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := CreateApplication(ctx, pool, Application{ClientID: "short", Name: "short", RedirectURIs: []string{"https://rp/cb"}}); err != nil {
@@ -116,7 +116,7 @@ func TestSessionLivenessAgrees(t *testing.T) {
 	s := New(pool, keyring)
 	q := sqlc.New(pool)
 	ctx := context.Background()
-	if err := q.CreateUser(ctx, "ALICE"); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := CreateApplication(ctx, pool, Application{ClientID: "rp", Name: "rp", Secret: "rp-secret",
@@ -199,7 +199,7 @@ func TestSessionLivenessAgrees(t *testing.T) {
 			}
 
 			id, idHash := start(c.state)
-			if err := q.EndBrowserSession(ctx, idHash); err != nil {
+			if err := q.EndBrowserSession(ctx, sqlc.EndBrowserSessionParams{IDHash: idHash, DeliveryID: "d", DeliveryKind: "logout"}); err != nil {
 				t.Fatal(err)
 			}
 			if got := logouts(id); got != c.live {
@@ -251,7 +251,7 @@ func TestEveryEndingQueuesLogoutTokens(t *testing.T) {
 		t.Helper()
 		n++
 		sub = fmt.Sprintf("U%d", n)
-		if err := q.CreateUser(ctx, sub); err != nil {
+		if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: sub, Status: "active"}); err != nil {
 			t.Fatal(err)
 		}
 		if !app {
@@ -275,17 +275,19 @@ func TestEveryEndingQueuesLogoutTokens(t *testing.T) {
 		// want for a live Session; a lapsed one always gets none.
 		want []string
 	}{
-		"browser sign-out": {false, func(_, _ string, h []byte) error { return q.EndBrowserSession(ctx, h) }, []string{"rp2"}},
+		"browser sign-out": {false, func(_, _ string, h []byte) error {
+			return q.EndBrowserSession(ctx, sqlc.EndBrowserSessionParams{IDHash: h, DeliveryID: "d", DeliveryKind: "logout"})
+		}, []string{"rp2"}},
 		"admin ends it": {false, func(sub, id string, _ []byte) error {
-			_, err := q.EndUserSession(ctx, sqlc.EndUserSessionParams{ID: id, UserID: sub, ByID: "ADMIN", ByType: "user"})
+			_, err := q.EndUserSession(ctx, sqlc.EndUserSessionParams{ID: id, UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "logout", DeliveryAttempts: 0})
 			return err
 		}, []string{"rp2"}},
 		"User disabled": {false, func(sub, _ string, _ []byte) error {
-			_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user"})
+			_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
 			return err
 		}, []string{"rp2"}},
 		"User deleted": {false, func(sub, _ string, _ []byte) error {
-			_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: sub, ByID: "ADMIN", ByType: "user"})
+			_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
 			return err
 		}, []string{"rp2"}},
 		// rp revokes: it gets one too, though its link lands in the same statement.
@@ -299,9 +301,9 @@ func TestEveryEndingQueuesLogoutTokens(t *testing.T) {
 			return s.SaveGrant(ctx, g)
 		}, []string{"rp", "rp2"}},
 		"refresh token reused": {false, func(sub, id string, _ []byte) error {
-			exec("INSERT INTO oidc_grants (id, sealed, session_id) VALUES ($1, '\\x00', $2)", "g-"+id, id)
+			exec("INSERT INTO oidc_grants (id, sealed, session_id, auth_code_spent) VALUES ($1, '\\x00', $2, false)", "g-"+id, id)
 			exec("INSERT INTO oidc_spent_refresh_tokens (hash, grant_id) VALUES ($1, $2)", []byte("spent-"+id), "g-"+id)
-			return q.EndReusedRefreshToken(ctx, []byte("spent-"+id))
+			return q.EndReusedRefreshToken(ctx, sqlc.EndReusedRefreshTokenParams{Hash: []byte("spent-" + id), DeliveryID: "d", DeliveryKind: "logout"})
 		}, []string{"rp2"}},
 	}
 	for name, c := range ends {
@@ -337,7 +339,7 @@ func TestEveryWriterKeepsLapsesAt(t *testing.T) {
 	s := New(pool, keyring)
 	q := sqlc.New(pool)
 	ctx := context.Background()
-	if err := q.CreateUser(ctx, "ALICE"); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	now := func(d time.Duration) pgtype.Timestamptz {
@@ -350,7 +352,7 @@ func TestEveryWriterKeepsLapsesAt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, "INSERT INTO oidc_grants (id, refresh_token_hash, sealed, session_id) VALUES ('g', '\\x01', '\\x00', $1)", sess.ID); err != nil {
+	if _, err := pool.Exec(ctx, "INSERT INTO oidc_grants (id, refresh_token_hash, sealed, session_id, auth_code_spent) VALUES ('g', '\\x01', '\\x00', $1, false)", sess.ID); err != nil {
 		t.Fatal(err)
 	}
 	check := func(step string) {

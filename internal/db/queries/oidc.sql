@@ -2,8 +2,10 @@
 SELECT * FROM applications WHERE client_id = $1;
 
 -- name: CreateApplication :exec
-INSERT INTO applications (client_id, name, type, secret_hash, redirect_uris, post_logout_redirect_uris, default_api, backchannel_logout_uri)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+INSERT INTO applications (client_id, name, type, secret_hash, redirect_uris, post_logout_redirect_uris, default_api, backchannel_logout_uri,
+                          builtin, refresh_tokens, require_role, token_auth_method, jwks)
+VALUES (@client_id, @name, @type, @secret_hash, @redirect_uris, @post_logout_redirect_uris, @default_api, @backchannel_logout_uri,
+        @builtin, @refresh_tokens, @require_role, @token_auth_method, @jwks);
 
 -- name: SaveGrant :exec
 -- Revoking the refresh token of an App Session ends the Session: the chain
@@ -12,8 +14,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 -- statement's snapshot. The Session remembers the Application, for
 -- Back-Channel Logout.
 WITH g AS (
-    INSERT INTO oidc_grants (id, auth_code_hash, refresh_token_hash, expires_at, session_id, sealed)
-    VALUES (@id, @auth_code_hash, @refresh_token_hash, @expires_at, @session_id, @sealed)
+    INSERT INTO oidc_grants (id, auth_code_hash, refresh_token_hash, expires_at, session_id, sealed, auth_code_spent)
+    VALUES (@id, @auth_code_hash, @refresh_token_hash, @expires_at, @session_id, @sealed, @auth_code_spent)
     ON CONFLICT (id) DO UPDATE SET
         auth_code_hash = EXCLUDED.auth_code_hash,
         refresh_token_hash = EXCLUDED.refresh_token_hash,
@@ -30,8 +32,9 @@ WITH g AS (
       AND sessions.id = (SELECT g.session_id FROM g)
     RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 )
-INSERT INTO webhook_deliveries (client_id, kind, payload)
-SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+SELECT @delivery_id::text || ':' || e.id || ':' || a.client_id, a.client_id, @delivery_kind::text, @delivery_attempts::int,
+       jsonb_build_object('sub', e.user_id, 'sid', e.id)
 FROM ended e JOIN applications a
   ON a.client_id = @client_id OR a.client_id IN (SELECT sa.client_id FROM session_applications sa WHERE sa.session_id = e.id)
 WHERE e.live AND a.backchannel_logout_uri IS NOT NULL;
@@ -62,8 +65,9 @@ WITH spent AS (
     WHERE sessions.id IN (SELECT spent.session_id FROM spent) AND sessions.ended_at IS NULL
     RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 ), logout AS (
-    INSERT INTO webhook_deliveries (client_id, kind, payload)
-    SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT @delivery_id::text || ':' || e.id || ':' || a.client_id, a.client_id, @delivery_kind::text, @delivery_attempts::int,
+           jsonb_build_object('sub', e.user_id, 'sid', e.id)
     FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
     WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 ), dropped AS (

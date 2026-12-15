@@ -174,7 +174,7 @@ func (s *Service) reserve(ctx context.Context, value, ip, code string) error {
 	if err := q.RecordSend(ctx, sqlc.RecordSendParams{Identifier: value, Ip: ip, SentAt: ts(now)}); err != nil {
 		return err
 	}
-	if err := q.PutCode(ctx, sqlc.PutCodeParams{Identifier: value, Code: code, ExpiresAt: ts(now.Add(ttl))}); err != nil {
+	if err := q.PutCode(ctx, sqlc.PutCodeParams{Identifier: value, Code: code, Attempts: 0, ExpiresAt: ts(now.Add(ttl))}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

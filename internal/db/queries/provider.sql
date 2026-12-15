@@ -22,7 +22,7 @@ SELECT type, name, enabled, config, version FROM providers WHERE id = $1;
 SELECT id, type, name FROM providers WHERE enabled ORDER BY created_at;
 
 -- name: InsertProvider :exec
-INSERT INTO providers (id, type, name, config, version) VALUES ($1, $2, $3, $4, 1);
+INSERT INTO providers (id, type, name, enabled, config, version) VALUES (@id, @type, @name, @enabled, @config, 1);
 
 -- name: UpdateProvider :execrows
 -- No row when another save got there first since version was read (ADR 0030).
@@ -60,8 +60,8 @@ INSERT INTO provider_secrets (provider, field, value) VALUES ($1, $2, $3)
 ON CONFLICT (provider, field) DO UPDATE SET value = excluded.value, updated_at = now();
 
 -- name: InsertProviderLogin :exec
-INSERT INTO provider_logins (state_hash, provider, nonce, verifier, authn_session, binder_hash, expires_at)
-VALUES (@state_hash, @provider, @nonce, @verifier, @authn_session, @binder_hash, now() + make_interval(secs => @ttl_secs::int));
+INSERT INTO provider_logins (state_hash, provider, nonce, verifier, authn_session, binder_hash, reauth, expires_at)
+VALUES (@state_hash, @provider, @nonce, @verifier, @authn_session, @binder_hash, @reauth, now() + make_interval(secs => @ttl_secs::int));
 
 -- name: InsertProviderAccountLogin :exec
 INSERT INTO provider_logins (state_hash, provider, nonce, verifier, authn_session, session_id, reauth, expires_at)

@@ -826,7 +826,7 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request, ls *goidc.Logou
 		page(w, pickLang(r, ls.UILocales), b, http.StatusOK, "logout", logoutPage{Action: "/logout/" + ls.ID, Name: b.Name})
 		return goidc.StatusPending, nil
 	}
-	if err := s.q.EndBrowserSession(r.Context(), hash(cookie.Value)); err != nil {
+	if err := s.q.EndBrowserSession(r.Context(), sqlc.EndBrowserSessionParams{IDHash: hash(cookie.Value), DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0}); err != nil {
 		return goidc.StatusFailure, err
 	}
 	setSessionCookie(w, "", -1)
@@ -954,7 +954,7 @@ func (s *Service) newSession(w http.ResponseWriter, r *http.Request, clientID, s
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
 		}
-		if err := s.q.EndBrowserSession(r.Context(), hash(old.Value)); err != nil {
+		if err := s.q.EndBrowserSession(r.Context(), sqlc.EndBrowserSessionParams{IDHash: hash(old.Value), DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0}); err != nil {
 			return "", err
 		}
 	}

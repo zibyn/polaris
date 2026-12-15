@@ -162,7 +162,7 @@ func (e *env) smsOnly() string {
 func TestReauthenticationWithSMSFactor(t *testing.T) {
 	e := start(t)
 	tok := e.smsOnly()
-	if _, err := e.pool.Exec(context.Background(), "INSERT INTO identifiers (user_id, kind, value) VALUES ('ALICE', 'email', 'alice@example.com')"); err != nil {
+	if _, err := e.pool.Exec(context.Background(), "INSERT INTO identifiers (user_id, kind, value, second_factor) VALUES ('ALICE', 'email', 'alice@example.com', false)"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -260,7 +260,7 @@ func (e *env) emailOnly() string {
 func TestReauthenticationWithEmailFactor(t *testing.T) {
 	e := start(t)
 	tok := e.emailOnly()
-	if _, err := e.pool.Exec(context.Background(), "INSERT INTO identifiers (user_id, kind, value) VALUES ('ALICE', 'phone', '+8613800138000')"); err != nil {
+	if _, err := e.pool.Exec(context.Background(), "INSERT INTO identifiers (user_id, kind, value, second_factor) VALUES ('ALICE', 'phone', '+8613800138000', false)"); err != nil {
 		t.Fatal(err)
 	}
 	if c := e.call("POST", tok, "/v1/account/reauth/code", map[string]string{"kind": "phone"}, nil); c != 422 {

@@ -37,8 +37,8 @@ func TestMetricsReadFromPostgres(t *testing.T) {
 			('login.password_locked', now()), ('login.password_locked', now() - interval '2 days'),
 			('login.two_factor_locked', now()),
 			('webhook.failed', now())`,
-		`INSERT INTO applications (client_id, name, type) VALUES ('app', 'App', 'public')`,
-		`INSERT INTO webhook_deliveries (client_id, payload, attempts) VALUES ('app', '{}', 0), ('app', '{}', 1)`,
+		`INSERT INTO applications (client_id, name, type, builtin, refresh_tokens, require_role, token_auth_method, jwks) VALUES ('app', 'App', 'public', false, true, false, 'client_secret_basic', '{"keys": []}'::jsonb)`,
+		`INSERT INTO webhook_deliveries (id, client_id, kind, payload, attempts) VALUES ('w1', 'app', 'webhook', '{}', 0), ('w2', 'app', 'webhook', '{}', 1)`,
 	} {
 		if _, err := pool.Exec(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)

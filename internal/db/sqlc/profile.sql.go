@@ -17,8 +17,9 @@ WITH put AS (
         profile_updated_at = CASE WHEN users.avatar IS DISTINCT FROM NULLIF($1::text, '') THEN now() ELSE users.profile_updated_at END
     WHERE users.id = $2 AND COALESCE(users.avatar, '') = $3::text RETURNING users.id
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', u.id, 'changed', '{profile}'::text[])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $4::text || ':' || u.id || ':' || a.client_id, a.client_id, $5::text, $6::int,
+           jsonb_build_object('type', 'user.updated', 'sub', u.id, 'changed', '{profile}'::text[])
     FROM put, users u JOIN applications a ON a.webhook_url IS NOT NULL
     WHERE u.id = put.id AND u.avatar IS DISTINCT FROM NULLIF($1::text, '')
 )
@@ -26,16 +27,26 @@ SELECT 1 FROM put
 `
 
 type SetAvatarParams struct {
-	Avatar string
-	UserID string
-	Old    string
+	Avatar           string
+	UserID           string
+	Old              string
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
 }
 
 // Queues user.updated (changed: profile) when the avatar changes. No row
 // when the avatar is no longer old, the one read (ADR 0030): replaced
 // meanwhile, whose blob the caller would otherwise leave behind.
 func (q *Queries) SetAvatar(ctx context.Context, arg SetAvatarParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setAvatar, arg.Avatar, arg.UserID, arg.Old)
+	result, err := q.db.Exec(ctx, setAvatar,
+		arg.Avatar,
+		arg.UserID,
+		arg.Old,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -53,8 +64,9 @@ WITH put AS (
             ELSE users.profile_updated_at END
     WHERE users.id = $5 RETURNING users.id
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', u.id, 'changed', '{profile}'::text[])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $6::text || ':' || u.id || ':' || a.client_id, a.client_id, $7::text, $8::int,
+           jsonb_build_object('type', 'user.updated', 'sub', u.id, 'changed', '{profile}'::text[])
     FROM users u JOIN applications a ON a.webhook_url IS NOT NULL
     WHERE u.id = $5 AND (
         ($1::boolean AND u.nickname IS DISTINCT FROM NULLIF($2::text, ''))
@@ -64,11 +76,14 @@ SELECT 1 FROM put
 `
 
 type SetProfileParams struct {
-	SetNickname bool
-	Nickname    string
-	Set         []byte
-	Clear       []string
-	UserID      string
+	SetNickname      bool
+	Nickname         string
+	Set              []byte
+	Clear            []string
+	UserID           string
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
 }
 
 // Sets the nickname when set_nickname, merges set into the profile claims
@@ -82,6 +97,9 @@ func (q *Queries) SetProfile(ctx context.Context, arg SetProfileParams) (int64, 
 		arg.Set,
 		arg.Clear,
 		arg.UserID,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
 	)
 	if err != nil {
 		return 0, err

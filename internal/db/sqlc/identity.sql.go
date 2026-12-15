@@ -40,17 +40,23 @@ func (q *Queries) ActivateUser(ctx context.Context, arg ActivateUserParams) (int
 }
 
 const addIdentifier = `-- name: AddIdentifier :exec
-INSERT INTO identifiers (user_id, kind, value) VALUES ($1, $2, $3)
+INSERT INTO identifiers (user_id, kind, value, second_factor) VALUES ($1, $2, $3, $4)
 `
 
 type AddIdentifierParams struct {
-	UserID string
-	Kind   string
-	Value  string
+	UserID       string
+	Kind         string
+	Value        string
+	SecondFactor bool
 }
 
 func (q *Queries) AddIdentifier(ctx context.Context, arg AddIdentifierParams) error {
-	_, err := q.db.Exec(ctx, addIdentifier, arg.UserID, arg.Kind, arg.Value)
+	_, err := q.db.Exec(ctx, addIdentifier,
+		arg.UserID,
+		arg.Kind,
+		arg.Value,
+		arg.SecondFactor,
+	)
 	return err
 }
 
@@ -71,24 +77,39 @@ func (q *Queries) AssignRole(ctx context.Context, arg AssignRoleParams) error {
 
 const bindIdentifier = `-- name: BindIdentifier :exec
 WITH put AS (
-    INSERT INTO identifiers (user_id, kind, value) VALUES ($1, $2, $3)
+    INSERT INTO identifiers (user_id, kind, value, second_factor)
+    VALUES ($2, $5, $6, $7)
 )
-INSERT INTO webhook_deliveries (client_id, payload)
-SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', $1::text, 'changed', ARRAY[$2::text])
+INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+SELECT $1::text || ':' || $2::text || ':' || a.client_id, a.client_id,
+       $3::text, $4::int,
+       jsonb_build_object('type', 'user.updated', 'sub', $2::text, 'changed', ARRAY[$5::text])
     FROM applications a
     WHERE a.webhook_url IS NOT NULL
 `
 
 type BindIdentifierParams struct {
-	UserID string
-	Kind   string
-	Value  string
+	DeliveryID       string
+	UserID           string
+	DeliveryKind     string
+	DeliveryAttempts int32
+	Kind             string
+	Value            string
+	SecondFactor     bool
 }
 
 // Adds an Identifier to an existing User (logging in binds a verified one),
 // queuing user.updated.
 func (q *Queries) BindIdentifier(ctx context.Context, arg BindIdentifierParams) error {
-	_, err := q.db.Exec(ctx, bindIdentifier, arg.UserID, arg.Kind, arg.Value)
+	_, err := q.db.Exec(ctx, bindIdentifier,
+		arg.DeliveryID,
+		arg.UserID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
+		arg.Kind,
+		arg.Value,
+		arg.SecondFactor,
+	)
 	return err
 }
 
@@ -122,18 +143,23 @@ func (q *Queries) CountOwners(ctx context.Context) (int64, error) {
 
 const createUser = `-- name: CreateUser :exec
 WITH new_user AS (
-    INSERT INTO users (id) VALUES ($1)
+    INSERT INTO users (id, status) VALUES ($1, $2)
     RETURNING id
 )
 INSERT INTO user_roles (user_id, api, role)
 SELECT u.id, r.api, r.key FROM new_user u JOIN roles r ON r.default_role
 `
 
+type CreateUserParams struct {
+	ID     string
+	Status string
+}
+
 // The new User also picks up every default Role, in the same statement, so
 // every creation path (code or password sign-up, Provider, bootstrap) agrees
 // and the set is whatever the default Roles are at that moment.
-func (q *Queries) CreateUser(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, createUser, id)
+func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
+	_, err := q.db.Exec(ctx, createUser, arg.ID, arg.Status)
 	return err
 }
 
@@ -252,13 +278,15 @@ func (q *Queries) RehashPassword(ctx context.Context, arg RehashPasswordParams) 
 
 const replaceIdentifier = `-- name: ReplaceIdentifier :execrows
 WITH put AS (
-    INSERT INTO identifiers (user_id, kind, value)
-    SELECT users.id, $1, $4 FROM users WHERE users.id = $5
+    INSERT INTO identifiers (user_id, kind, value, second_factor)
+    SELECT users.id, $1, $4, $5 FROM users WHERE users.id = $6
     ON CONFLICT (user_id, kind) DO UPDATE SET value = EXCLUDED.value
     RETURNING identifiers.user_id
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', put.user_id, 'changed', ARRAY[$1::text])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $7::text || ':' || put.user_id || ':' || a.client_id, a.client_id,
+           $8::text, $9::int,
+           jsonb_build_object('type', 'user.updated', 'sub', put.user_id, 'changed', ARRAY[$1::text])
     FROM put JOIN applications a ON a.webhook_url IS NOT NULL
     WHERE NOT EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = put.user_id AND i.kind = $1 AND i.value = $4)
 )
@@ -267,11 +295,15 @@ SELECT 'identifier.replaced', put.user_id, jsonb_build_object('kind', $1::text, 
 `
 
 type ReplaceIdentifierParams struct {
-	Kind   string
-	ByID   string
-	ByType string
-	Value  string
-	UserID string
+	Kind             string
+	ByID             string
+	ByType           string
+	Value            string
+	SecondFactor     bool
+	UserID           string
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
 }
 
 // Sets a User's Identifier of a kind, replacing the one they had. Audited
@@ -283,7 +315,11 @@ func (q *Queries) ReplaceIdentifier(ctx context.Context, arg ReplaceIdentifierPa
 		arg.ByID,
 		arg.ByType,
 		arg.Value,
+		arg.SecondFactor,
 		arg.UserID,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
 	)
 	if err != nil {
 		return 0, err
@@ -418,14 +454,13 @@ func (q *Queries) UserIdentifiers(ctx context.Context, userID string) ([]UserIde
 }
 
 const userPending = `-- name: UserPending :one
-SELECT pending FROM users WHERE id = $1
+SELECT (status = 'pending' AND disabled_at IS NULL)::boolean FROM users WHERE id = $1
 `
 
-// 待激活 comes from users.pending, which defines it once (迁移 00027):
-// pending 且未禁用; 禁用永远优先 (一个禁用的 User 根本登录不了).
+// 待激活 predicate: pending 且未禁用; 禁用永远优先 (一个禁用的 User 根本登录不了).
 func (q *Queries) UserPending(ctx context.Context, id string) (bool, error) {
 	row := q.db.QueryRow(ctx, userPending, id)
-	var pending bool
-	err := row.Scan(&pending)
-	return pending, err
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }

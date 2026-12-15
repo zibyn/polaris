@@ -36,7 +36,7 @@ func (e *env) ownerCodeFactors(kinds ...string) string {
 	}
 	q := sqlc.New(e.pool)
 	for kind, value := range map[string]string{"phone": ownerPhone, "email": ownerEmail} {
-		if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value}); err != nil {
+		if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value, SecondFactor: false}); err != nil {
 			e.t.Fatal(err)
 		}
 	}

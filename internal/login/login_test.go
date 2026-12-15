@@ -404,12 +404,12 @@ func TestAccessTokenCarriesRolesOfItsAPI(t *testing.T) {
 	e := start(t)
 	e.bootstrap("owner", "password1")
 	if _, err := e.pool.Exec(context.Background(), `
-		INSERT INTO apis (identifier, name) VALUES ('https://track.example', 'Track'), ('https://other.example', 'Other');
-		INSERT INTO permissions (api, key, name) VALUES
-			('https://track.example', 'track:read', 'r'), ('https://track.example', 'track:write', 'w'),
-			('https://other.example', 'other:x', 'x');
-		INSERT INTO roles (api, key, name) VALUES
-			('https://track.example', 'viewer', 'V'), ('https://track.example', 'editor', 'E'), ('https://other.example', 'boss', 'B');
+		INSERT INTO apis (identifier, name, builtin) VALUES ('https://track.example', 'Track', false), ('https://other.example', 'Other', false);
+		INSERT INTO permissions (api, key, name, builtin) VALUES
+			('https://track.example', 'track:read', 'r', false), ('https://track.example', 'track:write', 'w', false),
+			('https://other.example', 'other:x', 'x', false);
+		INSERT INTO roles (api, key, name, builtin, default_role) VALUES
+			('https://track.example', 'viewer', 'V', false, false), ('https://track.example', 'editor', 'E', false, false), ('https://other.example', 'boss', 'B', false, false);
 		INSERT INTO role_permissions VALUES
 			('https://track.example', 'viewer', 'track:read'), ('https://track.example', 'editor', 'track:read'),
 			('https://track.example', 'editor', 'track:write'), ('https://other.example', 'boss', 'other:x');
@@ -558,7 +558,7 @@ func TestMistypedIdentifierIsNotAUsername(t *testing.T) {
 func TestClientCredentials(t *testing.T) {
 	e := start(t)
 	const trackAPI = "https://track.example"
-	if _, err := e.pool.Exec(context.Background(), `INSERT INTO apis (identifier, name) VALUES ($1, 'Track')`, trackAPI); err != nil {
+	if _, err := e.pool.Exec(context.Background(), `INSERT INTO apis (identifier, name, builtin) VALUES ($1, 'Track', false)`, trackAPI); err != nil {
 		t.Fatal(err)
 	}
 	if err := oidcstore.CreateApplication(context.Background(), e.pool, oidcstore.Application{
@@ -691,12 +691,12 @@ func TestClientCredentialsTokenCarriesApplicationRoles(t *testing.T) {
 	e := start(t)
 	const trackAPI = "https://track.example"
 	if _, err := e.pool.Exec(context.Background(), `
-		INSERT INTO apis (identifier, name) VALUES ('https://track.example', 'Track'), ('https://other.example', 'Other');
-		INSERT INTO permissions (api, key, name) VALUES
-			('https://track.example', 'track:read', 'r'), ('https://track.example', 'track:write', 'w'),
-			('https://other.example', 'other:x', 'x');
-		INSERT INTO roles (api, key, name) VALUES
-			('https://track.example', 'viewer', 'V'), ('https://track.example', 'editor', 'E'), ('https://other.example', 'boss', 'B');
+		INSERT INTO apis (identifier, name, builtin) VALUES ('https://track.example', 'Track', false), ('https://other.example', 'Other', false);
+		INSERT INTO permissions (api, key, name, builtin) VALUES
+			('https://track.example', 'track:read', 'r', false), ('https://track.example', 'track:write', 'w', false),
+			('https://other.example', 'other:x', 'x', false);
+		INSERT INTO roles (api, key, name, builtin, default_role) VALUES
+			('https://track.example', 'viewer', 'V', false, false), ('https://track.example', 'editor', 'E', false, false), ('https://other.example', 'boss', 'B', false, false);
 		INSERT INTO role_permissions VALUES
 			('https://track.example', 'viewer', 'track:read'), ('https://track.example', 'editor', 'track:read'),
 			('https://track.example', 'editor', 'track:write'), ('https://other.example', 'boss', 'other:x')`); err != nil {

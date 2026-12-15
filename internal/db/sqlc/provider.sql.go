@@ -198,14 +198,15 @@ func (q *Queries) GetProvider(ctx context.Context, id string) (GetProviderRow, e
 }
 
 const insertProvider = `-- name: InsertProvider :exec
-INSERT INTO providers (id, type, name, config, version) VALUES ($1, $2, $3, $4, 1)
+INSERT INTO providers (id, type, name, enabled, config, version) VALUES ($1, $2, $3, $4, $5, 1)
 `
 
 type InsertProviderParams struct {
-	ID     string
-	Type   string
-	Name   string
-	Config []byte
+	ID      string
+	Type    string
+	Name    string
+	Enabled bool
+	Config  []byte
 }
 
 func (q *Queries) InsertProvider(ctx context.Context, arg InsertProviderParams) error {
@@ -213,6 +214,7 @@ func (q *Queries) InsertProvider(ctx context.Context, arg InsertProviderParams) 
 		arg.ID,
 		arg.Type,
 		arg.Name,
+		arg.Enabled,
 		arg.Config,
 	)
 	return err
@@ -247,8 +249,8 @@ func (q *Queries) InsertProviderAccountLogin(ctx context.Context, arg InsertProv
 }
 
 const insertProviderLogin = `-- name: InsertProviderLogin :exec
-INSERT INTO provider_logins (state_hash, provider, nonce, verifier, authn_session, binder_hash, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7::int))
+INSERT INTO provider_logins (state_hash, provider, nonce, verifier, authn_session, binder_hash, reauth, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8::int))
 `
 
 type InsertProviderLoginParams struct {
@@ -258,6 +260,7 @@ type InsertProviderLoginParams struct {
 	Verifier     string
 	AuthnSession string
 	BinderHash   []byte
+	Reauth       bool
 	TtlSecs      int32
 }
 
@@ -269,6 +272,7 @@ func (q *Queries) InsertProviderLogin(ctx context.Context, arg InsertProviderLog
 		arg.Verifier,
 		arg.AuthnSession,
 		arg.BinderHash,
+		arg.Reauth,
 		arg.TtlSecs,
 	)
 	return err

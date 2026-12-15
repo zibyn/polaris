@@ -107,7 +107,7 @@ func (s *Store) Create(ctx context.Context, id, typ, name string, config map[str
 		if err != nil {
 			return err
 		}
-		err = q.InsertProvider(ctx, sqlc.InsertProviderParams{ID: id, Type: typ, Name: strings.TrimSpace(name), Config: plain})
+		err = q.InsertProvider(ctx, sqlc.InsertProviderParams{ID: id, Type: typ, Name: strings.TrimSpace(name), Enabled: true, Config: plain})
 		if isCode(err, "23505") {
 			return ErrExists
 		} else if err != nil {
@@ -259,7 +259,7 @@ func (s *Store) Begin(ctx context.Context, issuer, id, authnSession, binder stri
 	to, _, err := s.begin(ctx, issuer, id, func(stateHash []byte, nonce, verifier string) error {
 		return s.q.InsertProviderLogin(ctx, sqlc.InsertProviderLoginParams{
 			StateHash: stateHash, Provider: id, Nonce: nonce, Verifier: verifier, AuthnSession: authnSession,
-			BinderHash: hash(binder), TtlSecs: int32(loginTTL.Seconds()),
+			BinderHash: hash(binder), Reauth: false, TtlSecs: int32(loginTTL.Seconds()),
 		})
 	})
 	return to, err
@@ -387,7 +387,7 @@ func (s *Store) signIn(ctx context.Context, id string, p any, ident Identity) (s
 	sub := rand.Text()
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := q.CreateUser(ctx, sub); err != nil {
+		if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: sub, Status: identity.StatusActive}); err != nil {
 			return err
 		}
 		// Before the Identifiers: a concurrent sign-up of the same Identity
@@ -400,7 +400,7 @@ func (s *Store) signIn(ctx context.Context, id string, p any, ident Identity) (s
 			if err != nil {
 				continue // none, or one Polaris cannot hold (a phone outside +86)
 			}
-			if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value}); isCode(err, "23505") {
+			if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value, SecondFactor: false}); isCode(err, "23505") {
 				return ErrIdentifierTaken
 			} else if err != nil {
 				return err

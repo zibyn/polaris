@@ -44,20 +44,21 @@ func (q *Queries) AddRecoveryCodes(ctx context.Context, arg AddRecoveryCodesPara
 }
 
 const beginTOTP = `-- name: BeginTOTP :execrows
-INSERT INTO totp_credentials (user_id, secret) VALUES ($1, $2)
-ON CONFLICT (user_id) DO UPDATE SET secret = EXCLUDED.secret, last_step = 0
+INSERT INTO totp_credentials (user_id, secret, last_step) VALUES ($1, $2, $3)
+ON CONFLICT (user_id) DO UPDATE SET secret = EXCLUDED.secret, last_step = EXCLUDED.last_step
 WHERE totp_credentials.confirmed_at IS NULL
 `
 
 type BeginTOTPParams struct {
-	UserID string
-	Secret []byte
+	UserID   string
+	Secret   []byte
+	LastStep int64
 }
 
 // A new TOTP for the User to confirm, replacing one not yet confirmed; none
 // while one is confirmed.
 func (q *Queries) BeginTOTP(ctx context.Context, arg BeginTOTPParams) (int64, error) {
-	result, err := q.db.Exec(ctx, beginTOTP, arg.UserID, arg.Secret)
+	result, err := q.db.Exec(ctx, beginTOTP, arg.UserID, arg.Secret, arg.LastStep)
 	if err != nil {
 		return 0, err
 	}

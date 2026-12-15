@@ -2,6 +2,7 @@ package management
 
 import (
 	"context"
+	"crypto/rand"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -61,7 +62,8 @@ func (s *Service) endSession(ctx context.Context, in *struct {
 	Sub string `path:"sub"`
 	ID  string `path:"id"`
 }) (*struct{}, error) {
-	n, err := s.q.EndUserSession(ctx, sqlc.EndUserSessionParams{ID: in.ID, UserID: in.Sub, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type})
+	n, err := s.q.EndUserSession(ctx, sqlc.EndUserSessionParams{ID: in.ID, UserID: in.Sub, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type,
+		DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0})
 	if err != nil {
 		return nil, err
 	}

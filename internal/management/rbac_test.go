@@ -17,8 +17,8 @@ func apiPath(api string) string { return "/apis/" + url.PathEscape(api) }
 func (e *env) trackAPI() {
 	e.t.Helper()
 	if _, err := e.pool.Exec(context.Background(), `
-		INSERT INTO apis (identifier, name) VALUES ('`+track+`', 'Track');
-		INSERT INTO roles (api, key, name) VALUES ('`+track+`', 'viewer', 'V'), ('`+track+`', 'editor', 'E')`); err != nil {
+		INSERT INTO apis (identifier, name, builtin) VALUES ('`+track+`', 'Track', false);
+		INSERT INTO roles (api, key, name, builtin, default_role) VALUES ('`+track+`', 'viewer', 'V', false, false), ('`+track+`', 'editor', 'E', false, false)`); err != nil {
 		e.t.Fatal(err)
 	}
 }

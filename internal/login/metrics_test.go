@@ -30,7 +30,7 @@ func TestTokensIssuedAreCountedByGrantType(t *testing.T) {
 	if _, errCode := e.refresh(tok.RefreshToken); errCode != "" {
 		t.Fatalf("refresh: %s", errCode)
 	}
-	if _, err := e.pool.Exec(context.Background(), `INSERT INTO apis (identifier, name) VALUES ('https://track.example', 'Track')`); err != nil {
+	if _, err := e.pool.Exec(context.Background(), `INSERT INTO apis (identifier, name, builtin) VALUES ('https://track.example', 'Track', false)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := oidcstore.CreateApplication(context.Background(), e.pool, oidcstore.Application{

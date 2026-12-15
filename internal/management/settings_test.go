@@ -255,7 +255,7 @@ func TestPasswordLoginOffRefusesToLockOutAnAdmin(t *testing.T) {
 	}
 
 	// An email or a phone is another way in, so it goes through.
-	if _, err := e.pool.Exec(context.Background(), "INSERT INTO identifiers VALUES ($1, 'email', 'owner@example.com')", e.owner); err != nil {
+	if _, err := e.pool.Exec(context.Background(), "INSERT INTO identifiers (user_id, kind, value, second_factor) VALUES ($1, 'email', 'owner@example.com', false)", e.owner); err != nil {
 		t.Fatal(err)
 	}
 	if code := e.call("PUT", owner, "/settings", off, nil); code != 204 {

@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"unicode/utf8"
@@ -70,7 +71,10 @@ func (s *Store) RemoveIdentifier(ctx context.Context, sub, kind string, before I
 				return err
 			}
 		}
-		return bound(q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: sub, Kind: kind}))
+		return bound(q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{
+			UserID: sub, Kind: kind,
+			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+		}))
 	})
 }
 
@@ -150,7 +154,10 @@ func (s *Store) changeLoginPaths(ctx context.Context, sub string, change func(tx
 // the one they had; never one another User holds (ADR 0003). Audited as done
 // by by.
 func (s *Store) ReplaceIdentifier(ctx context.Context, sub, kind, value string, by audit.Actor) error {
-	_, err := s.q.ReplaceIdentifier(ctx, sqlc.ReplaceIdentifierParams{UserID: sub, Kind: kind, Value: value, ByID: by.ID, ByType: by.Type})
+	_, err := s.q.ReplaceIdentifier(ctx, sqlc.ReplaceIdentifierParams{
+		UserID: sub, Kind: kind, Value: value, SecondFactor: false, ByID: by.ID, ByType: by.Type,
+		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+	})
 	if isUniqueViolation(err) {
 		return ErrIdentifierTaken
 	}
@@ -189,7 +196,10 @@ func (s *Store) guardOwners(ctx context.Context, change func(*sqlc.Queries) erro
 // Audited as done by by.
 func (s *Store) SetDisabled(ctx context.Context, sub string, disabled bool, by audit.Actor) error {
 	return s.guardOwners(ctx, func(q *sqlc.Queries) error {
-		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: sub, Disabled: disabled, ByID: by.ID, ByType: by.Type})
+		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{
+			UserID: sub, Disabled: disabled, ByID: by.ID, ByType: by.Type,
+			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout",
+		})
 		return err
 	})
 }
@@ -202,7 +212,10 @@ func (s *Store) Delete(ctx context.Context, sub string, by audit.Actor) error {
 		if err := profile.DeleteAvatar(ctx, q, sub); err != nil {
 			return err
 		}
-		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: sub, ByID: by.ID, ByType: by.Type})
+		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{
+			UserID: sub, ByID: by.ID, ByType: by.Type,
+			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout",
+		})
 		return err
 	})
 }
@@ -217,7 +230,10 @@ func (s *Store) SetRoles(ctx context.Context, sub, api string, roles []string, b
 		roles = []string{} // NULL would match no Role to take away
 	}
 	set := func(q *sqlc.Queries) error {
-		err := q.SetUserRoles(ctx, sqlc.SetUserRolesParams{UserID: sub, Api: api, Roles: roles, ByID: by.ID, ByType: by.Type})
+		err := q.SetUserRoles(ctx, sqlc.SetUserRolesParams{
+			UserID: sub, Api: api, Roles: roles, ByID: by.ID, ByType: by.Type,
+			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+		})
 		if isFKViolation(err) {
 			return ErrNoSuchRole
 		}

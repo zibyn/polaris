@@ -8,3 +8,4 @@ sql:
         package: sqlc
         out: internal/db/sqlc
         sql_package: pgx/v5
+        omit_unused_structs: true

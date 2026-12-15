@@ -20,6 +20,20 @@ func (q *Queries) DeleteExpiredPoW(ctx context.Context) error {
 	return err
 }
 
+const ensurePoWSecret = `-- name: EnsurePoWSecret :execrows
+UPDATE settings SET pow_secret = $1 WHERE pow_secret = ''
+`
+
+// pow_secret is generated in Go on first start (ADR 0030); an empty value
+// means none yet, and replicas starting together keep the first one written.
+func (q *Queries) EnsurePoWSecret(ctx context.Context, secret string) (int64, error) {
+	result, err := q.db.Exec(ctx, ensurePoWSecret, secret)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const poWSecret = `-- name: PoWSecret :one
 SELECT pow_secret FROM settings
 `

@@ -31,9 +31,9 @@ VALUES ('passkey.counter_regressed', @sub::text, jsonb_build_object('name', @nam
 -- name: AddPasskey :one
 -- Audited as passkey.added. No row when the credential already exists.
 WITH put AS (
-    INSERT INTO passkeys (user_id, credential_id, public_key, sign_count, aaguid,
+    INSERT INTO passkeys (id, user_id, credential_id, public_key, sign_count, aaguid,
                           backup_eligible, backup_state, transports, name)
-    VALUES (@user_id, @credential_id, @public_key, @sign_count, @aaguid,
+    VALUES (@id, @user_id, @credential_id, @public_key, @sign_count, @aaguid,
             @backup_eligible, @backup_state, @transports, @name)
     ON CONFLICT DO NOTHING
     RETURNING id, name, created_at

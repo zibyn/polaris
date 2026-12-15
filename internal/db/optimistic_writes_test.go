@@ -38,16 +38,18 @@ func TestOptimisticWritesRefuseStaleReads(t *testing.T) {
 				PostLogoutRedirectUris: []string{}, AppleAppIds: []string{}, AndroidApps: []byte("[]"), CurrentLogo: current})
 		}
 	}
-	if err := q.CreateUser(ctx, "ALICE"); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.InsertProvider(ctx, sqlc.InsertProviderParams{ID: "gh", Type: "github", Name: "GitHub", Config: []byte("{}")}); err != nil {
+	if err := q.InsertProvider(ctx, sqlc.InsertProviderParams{ID: "gh", Type: "github", Name: "GitHub", Enabled: true, Config: []byte("{}")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.InsertApplication(ctx, sqlc.InsertApplicationParams{ClientID: "app", Type: "public"}); err != nil {
+	if err := q.InsertApplication(ctx, sqlc.InsertApplicationParams{ClientID: "app", Type: "public",
+		Builtin: false, RefreshTokens: true, RequireRole: false,
+		TokenAuthMethod: "client_secret_basic", Jwks: []byte(`{"keys": []}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.BeginTOTP(ctx, sqlc.BeginTOTPParams{UserID: "ALICE", Secret: []byte("s1")}); err != nil {
+	if _, err := q.BeginTOTP(ctx, sqlc.BeginTOTPParams{UserID: "ALICE", Secret: []byte("s1"), LastStep: 0}); err != nil {
 		t.Fatal(err)
 	}
 	logo := func(key string) func() (int64, error) {
@@ -77,10 +79,10 @@ func TestOptimisticWritesRefuseStaleReads(t *testing.T) {
 		}, 0},
 
 		{"avatar replacing none", func() (int64, error) {
-			return q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "avatar/a", Old: ""})
+			return q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "avatar/a", Old: "", DeliveryID: "d", DeliveryKind: "webhook"})
 		}, 1},
 		{"avatar replacing none, again", func() (int64, error) {
-			return q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "avatar/b", Old: ""})
+			return q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "avatar/b", Old: "", DeliveryID: "d", DeliveryKind: "webhook"})
 		}, 0},
 
 		{"settings with the Logo read", settings(""), 1},

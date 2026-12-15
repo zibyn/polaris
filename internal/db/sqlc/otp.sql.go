@@ -76,18 +76,24 @@ func (q *Queries) LockSends(ctx context.Context) error {
 }
 
 const putCode = `-- name: PutCode :exec
-INSERT INTO codes (identifier, code, expires_at) VALUES ($1, $2, $3)
-ON CONFLICT (identifier) DO UPDATE SET code = EXCLUDED.code, attempts = 0, expires_at = EXCLUDED.expires_at
+INSERT INTO codes (identifier, code, attempts, expires_at) VALUES ($1, $2, $3, $4)
+ON CONFLICT (identifier) DO UPDATE SET code = EXCLUDED.code, attempts = EXCLUDED.attempts, expires_at = EXCLUDED.expires_at
 `
 
 type PutCodeParams struct {
 	Identifier string
 	Code       string
+	Attempts   int32
 	ExpiresAt  pgtype.Timestamptz
 }
 
 func (q *Queries) PutCode(ctx context.Context, arg PutCodeParams) error {
-	_, err := q.db.Exec(ctx, putCode, arg.Identifier, arg.Code, arg.ExpiresAt)
+	_, err := q.db.Exec(ctx, putCode,
+		arg.Identifier,
+		arg.Code,
+		arg.Attempts,
+		arg.ExpiresAt,
+	)
 	return err
 }
 

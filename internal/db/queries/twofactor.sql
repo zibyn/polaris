@@ -1,8 +1,8 @@
 -- name: BeginTOTP :execrows
 -- A new TOTP for the User to confirm, replacing one not yet confirmed; none
 -- while one is confirmed.
-INSERT INTO totp_credentials (user_id, secret) VALUES (@user_id, @secret)
-ON CONFLICT (user_id) DO UPDATE SET secret = EXCLUDED.secret, last_step = 0
+INSERT INTO totp_credentials (user_id, secret, last_step) VALUES (@user_id, @secret, @last_step)
+ON CONFLICT (user_id) DO UPDATE SET secret = EXCLUDED.secret, last_step = EXCLUDED.last_step
 WHERE totp_credentials.confirmed_at IS NULL;
 
 -- name: TOTP :one

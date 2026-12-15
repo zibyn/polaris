@@ -611,7 +611,7 @@ func (s *Store) Begin(ctx context.Context, sub string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	n, err := s.q.BeginTOTP(ctx, sqlc.BeginTOTPParams{UserID: sub, Secret: sealed})
+	n, err := s.q.BeginTOTP(ctx, sqlc.BeginTOTPParams{UserID: sub, Secret: sealed, LastStep: 0})
 	if err == nil && n == 0 {
 		err = ErrOn
 	}

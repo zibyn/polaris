@@ -281,8 +281,8 @@ func TestProviderSignUpGetsDefaultRoles(t *testing.T) {
 	e := start(t)
 	e.addGoogle()
 	if _, err := e.pool.Exec(context.Background(), `
-		INSERT INTO apis (identifier, name) VALUES ('https://track.example', 'Track');
-		INSERT INTO roles (api, key, name, default_role) VALUES ('https://track.example', 'member', '会员', true)`); err != nil {
+		INSERT INTO apis (identifier, name, builtin) VALUES ('https://track.example', 'Track', false);
+		INSERT INTO roles (api, key, name, builtin, default_role) VALUES ('https://track.example', 'member', '会员', false, true)`); err != nil {
 		e.t.Fatal(err)
 	}
 	_, page := e.authorize("")

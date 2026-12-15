@@ -12,8 +12,8 @@ WITH p AS (
            COALESCE((SELECT session_max_lifetime FROM applications WHERE applications.client_id = @client_id),
                     make_interval(secs => @default_max_secs::int)) AS cap
 )
-INSERT INTO sessions (id_hash, client_id, user_id, auth_time, amr, login_method, ip, user_agent, idle_timeout, max_lifetime, lapses_at)
-SELECT sqlc.narg(id_hash), @client_id::text, u.id, sqlc.arg(auth_time), @amr, @login_method::text, sqlc.narg(ip), sqlc.narg(user_agent),
+INSERT INTO sessions (id, id_hash, client_id, user_id, auth_time, amr, login_method, ip, user_agent, idle_timeout, max_lifetime, lapses_at)
+SELECT @id, sqlc.narg(id_hash), @client_id::text, u.id, sqlc.arg(auth_time), @amr, @login_method::text, sqlc.narg(ip), sqlc.narg(user_agent),
        p.idle, p.cap, LEAST(now() + p.idle, sqlc.arg(auth_time)::timestamptz + p.cap)
 FROM users u, p
 WHERE u.id = @user_id AND u.disabled_at IS NULL
@@ -41,8 +41,9 @@ WITH ended AS (
     UPDATE sessions SET ended_at = now() WHERE id_hash = $1 AND ended_at IS NULL
     RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 )
-INSERT INTO webhook_deliveries (client_id, kind, payload)
-SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+SELECT @delivery_id::text || ':' || e.id || ':' || a.client_id, a.client_id, @delivery_kind::text, @delivery_attempts::int,
+       jsonb_build_object('sub', e.user_id, 'sid', e.id)
 FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
 WHERE e.live AND a.backchannel_logout_uri IS NOT NULL;
 
@@ -54,8 +55,9 @@ WITH ended AS (
     WHERE sessions.id = @id AND sessions.user_id = @user_id AND sessions.ended_at IS NULL AND sessions.lapses_at > now()
     RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 ), logout AS (
-    INSERT INTO webhook_deliveries (client_id, kind, payload)
-    SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT @delivery_id::text || ':' || e.id || ':' || a.client_id, a.client_id, @delivery_kind::text, @delivery_attempts::int,
+           jsonb_build_object('sub', e.user_id, 'sid', e.id)
     FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
     WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 )

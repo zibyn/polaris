@@ -28,7 +28,7 @@ WHERE ar.client_id = @client_id AND ar.api = @api;
 -- one. last_login_at is the latest login.succeeded still in the audit log:
 -- one older than its retention reads as none.
 -- ponytail: strpos scans every row; add a pg_trgm index when the pool is big.
-SELECT u.id, u.created_at, u.disabled_at, u.pending,
+SELECT u.id, u.created_at, u.disabled_at, (u.status = 'pending' AND u.disabled_at IS NULL)::boolean AS pending,
        COALESCE((SELECT json_agg(json_build_object('kind', i.kind, 'value', i.value) ORDER BY i.kind)
                  FROM identifiers i WHERE i.user_id = u.id), '[]')::jsonb AS identifiers,
        COALESCE((SELECT json_agg(json_build_object('api', r.api, 'key', r.key, 'name', r.name) ORDER BY r.api, r.key)
@@ -44,15 +44,15 @@ WHERE (@search::text = ''
        OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.api = @api AND ur.role = @role))
   AND (@provider::text = ''
        OR EXISTS (SELECT 1 FROM external_identities e WHERE e.user_id = u.id AND e.provider = @provider))
-  -- 待激活 by users.pending, the one definition; 剩下的一律算
-  -- active, 被禁用的 User 也在那一侧 —— 他根本登录不了.
+  -- 待激活 predicate: status pending and not disabled; disabled wins.
+  -- 剩下的一律算 active, 被禁用的 User 也在那一侧 —— 他根本登录不了.
   AND (@status::text = 'any'
-       OR (@status::text = 'pending') = u.pending)
+       OR (@status::text = 'pending') = (u.status = 'pending' AND u.disabled_at IS NULL))
 ORDER BY u.created_at DESC, u.id
 LIMIT @lim OFFSET @off;
 
 -- name: GetUser :one
-SELECT u.id, u.created_at, u.disabled_at, u.pending,
+SELECT u.id, u.created_at, u.disabled_at, (u.status = 'pending' AND u.disabled_at IS NULL)::boolean AS pending,
        COALESCE((SELECT json_agg(json_build_object('kind', i.kind, 'value', i.value) ORDER BY i.kind)
                  FROM identifiers i WHERE i.user_id = u.id), '[]')::jsonb AS identifiers,
        COALESCE((SELECT json_agg(json_build_object('api', r.api, 'key', r.key, 'name', r.name) ORDER BY r.api, r.key)
@@ -86,8 +86,10 @@ WITH gone AS (
     ON CONFLICT DO NOTHING
     RETURNING user_roles.user_id
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', @user_id::text, 'changed', '{roles}'::text[])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT @delivery_id::text || ':' || @user_id::text || ':' || a.client_id, a.client_id,
+           @delivery_kind::text, @delivery_attempts::int,
+           jsonb_build_object('type', 'user.updated', 'sub', @user_id::text, 'changed', '{roles}'::text[])
     FROM applications a
     WHERE a.webhook_url IS NOT NULL AND (EXISTS (SELECT 1 FROM gone) OR EXISTS (SELECT 1 FROM added))
 )
@@ -117,7 +119,7 @@ SELECT builtin FROM apis WHERE identifier = $1;
 -- name: PutAPI :execrows
 -- Audited with who did it; no row for a built-in API.
 WITH put AS (
-    INSERT INTO apis (identifier, name) VALUES (@identifier, @name)
+    INSERT INTO apis (identifier, name, builtin) VALUES (@identifier, @name, @builtin)
     ON CONFLICT (identifier) DO UPDATE SET name = EXCLUDED.name WHERE NOT apis.builtin
     RETURNING apis.identifier
 )
@@ -134,8 +136,10 @@ WITH gone AS (
       AND (@force::boolean OR NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.api = apis.identifier))
     RETURNING apis.identifier
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', h.user_id, 'changed', '{roles}'::text[])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT @delivery_id::text || ':' || h.user_id || ':' || a.client_id, a.client_id,
+           @delivery_kind::text, @delivery_attempts::int,
+           jsonb_build_object('type', 'user.updated', 'sub', h.user_id, 'changed', '{roles}'::text[])
     FROM (SELECT DISTINCT ur.user_id FROM user_roles ur JOIN gone ON ur.api = gone.identifier) h JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -144,7 +148,7 @@ SELECT 'api.deleted', NULL, jsonb_build_object('api', gone.identifier, 'force', 
 -- name: PutPermission :exec
 -- Audited with who did it.
 WITH put AS (
-    INSERT INTO permissions (api, key, name) VALUES (@api, @key, @name)
+    INSERT INTO permissions (api, key, name, builtin) VALUES (@api, @key, @name, @builtin)
     ON CONFLICT (api, key) DO UPDATE SET name = EXCLUDED.name
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -162,7 +166,7 @@ SELECT 'permission.deleted', NULL, jsonb_build_object('api', gone.api, 'key', go
 -- name: PutRole :execrows
 -- default_role is only ever true for a business API Role; the Management API
 -- rejects it before it gets here.
-INSERT INTO roles (api, key, name, default_role) VALUES ($1, $2, $3, $4)
+INSERT INTO roles (api, key, name, builtin, default_role) VALUES (@api, @key, @name, @builtin, @default_role)
 ON CONFLICT (api, key) DO UPDATE SET name = EXCLUDED.name, default_role = EXCLUDED.default_role WHERE NOT roles.builtin;
 
 -- name: SetRolePermissions :exec
@@ -193,8 +197,10 @@ WITH gone AS (
                                  AND NOT EXISTS (SELECT 1 FROM application_roles ar WHERE ar.api = roles.api AND ar.role = roles.key))
     RETURNING roles.api, roles.key
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', ur.user_id, 'changed', '{roles}'::text[])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT @delivery_id::text || ':' || ur.user_id || ':' || a.client_id, a.client_id,
+           @delivery_kind::text, @delivery_attempts::int,
+           jsonb_build_object('type', 'user.updated', 'sub', ur.user_id, 'changed', '{roles}'::text[])
     FROM user_roles ur JOIN gone ON ur.api = gone.api AND ur.role = gone.key JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -234,7 +240,8 @@ WHERE @client_id::text = '' OR client_id = @client_id
 ORDER BY builtin DESC, created_at, client_id;
 
 -- name: InsertApplication :exec
-INSERT INTO applications (client_id, name, type, secret_hash) VALUES ($1, '', $2, $3);
+INSERT INTO applications (client_id, name, type, secret_hash, builtin, refresh_tokens, require_role, token_auth_method, jwks)
+VALUES (@client_id, '', @type, @secret_hash, @builtin, @refresh_tokens, @require_role, @token_auth_method, @jwks);
 
 -- name: UpdateApplication :execrows
 -- An empty webhook_url turns the webhook off; a NULL webhook_secret keeps
@@ -330,16 +337,20 @@ WITH changed AS (
     WHERE users.id = @user_id AND (users.disabled_at IS NOT NULL) <> @disabled::boolean
     RETURNING users.id
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', CASE WHEN @disabled::boolean THEN 'user.disabled' ELSE 'user.enabled' END, 'sub', changed.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT @delivery_id::text || ':u:' || changed.id || ':' || a.client_id, a.client_id,
+           @delivery_kind::text, @delivery_attempts::int,
+           jsonb_build_object('type', CASE WHEN @disabled::boolean THEN 'user.disabled' ELSE 'user.enabled' END, 'sub', changed.id)
     FROM changed JOIN applications a ON a.webhook_url IS NOT NULL
 ), ended AS (
     UPDATE sessions SET ended_at = now()
     WHERE sessions.user_id IN (SELECT changed.id FROM changed) AND @disabled::boolean AND sessions.ended_at IS NULL
     RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 ), logout AS (
-    INSERT INTO webhook_deliveries (client_id, kind, payload)
-    SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT @delivery_id::text || ':l:' || e.id || ':' || a.client_id, a.client_id,
+           @logout_kind::text, @delivery_attempts::int,
+           jsonb_build_object('sub', e.user_id, 'sid', e.id)
     FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
     WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 )
@@ -359,15 +370,19 @@ WITH gone AS (
     UPDATE audit_log SET detail = detail - 'ip' - 'ua'
     WHERE audit_log.sub IN (SELECT gone.id FROM gone)
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.deleted', 'sub', gone.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT @delivery_id::text || ':u:' || gone.id || ':' || a.client_id, a.client_id,
+           @delivery_kind::text, @delivery_attempts::int,
+           jsonb_build_object('type', 'user.deleted', 'sub', gone.id)
     FROM gone JOIN applications a ON a.webhook_url IS NOT NULL
 ), ended AS (
     SELECT s.id, s.user_id, s.lapses_at > now() AS live
     FROM sessions s WHERE s.user_id IN (SELECT gone.id FROM gone) AND s.ended_at IS NULL
 ), logout AS (
-    INSERT INTO webhook_deliveries (client_id, kind, payload)
-    SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT @delivery_id::text || ':l:' || e.id || ':' || a.client_id, a.client_id,
+           @logout_kind::text, @delivery_attempts::int,
+           jsonb_build_object('sub', e.user_id, 'sid', e.id)
     FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
     WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 )

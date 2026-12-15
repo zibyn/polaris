@@ -125,12 +125,12 @@ func (e *env) user(sub string, idents ...string) {
 	e.t.Helper()
 	ctx := context.Background()
 	q := sqlc.New(e.pool)
-	if err := q.CreateUser(ctx, sub); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: sub, Status: "active"}); err != nil {
 		e.t.Fatal(err)
 	}
 	for _, id := range idents {
 		kind, value, _ := strings.Cut(id, ":")
-		if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value}); err != nil {
+		if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value, SecondFactor: false}); err != nil {
 			e.t.Fatal(err)
 		}
 	}
@@ -144,9 +144,9 @@ func (e *env) signIn(sub string, ago time.Duration) string {
 	cookie := rand.Text()
 	idHash := sha256.Sum256([]byte(cookie))
 	if err := e.pool.QueryRow(context.Background(), `
-		INSERT INTO sessions (id_hash, client_id, user_id, auth_time, amr, lapses_at, idle_timeout, max_lifetime)
-		VALUES ($3, 'polaris-account', $1, now() - $2 * interval '1 second', '{sms}', now() + interval '30 days', '30 days', '90 days') RETURNING id`,
-		sub, ago.Seconds(), idHash[:]).Scan(&sid); err != nil {
+		INSERT INTO sessions (id, id_hash, client_id, user_id, auth_time, amr, lapses_at, idle_timeout, max_lifetime)
+		VALUES ($4, $3, 'polaris-account', $1, now() - $2 * interval '1 second', '{sms}', now() + interval '30 days', '30 days', '90 days') RETURNING id`,
+		sub, ago.Seconds(), idHash[:], rand.Text()).Scan(&sid); err != nil {
 		e.t.Fatal(err)
 	}
 	tok := e.token(sub, map[string]any{"sid": sid})
@@ -1101,9 +1101,9 @@ func TestApplicationBrand(t *testing.T) {
 	tok := e.signIn("u1", 0)
 	if _, err := e.pool.Exec(context.Background(), `
 		UPDATE settings SET brand_name = 'Acme', brand_color = '#0a66c2';
-		INSERT INTO applications (client_id, name, type, home_url, brand_name) VALUES
-			('shop', '商城', 'public', 'https://shop.example/', '商城'),
-			('blog', '博客', 'public', NULL, NULL)`); err != nil {
+		INSERT INTO applications (client_id, name, type, builtin, refresh_tokens, require_role, token_auth_method, jwks, home_url, brand_name) VALUES
+			('shop', '商城', 'public', false, true, false, 'client_secret_basic', '{"keys": []}'::jsonb, 'https://shop.example/', '商城'),
+			('blog', '博客', 'public', false, true, false, 'client_secret_basic', '{"keys": []}'::jsonb, NULL, NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	type back struct{ Name, URL string }

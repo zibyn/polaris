@@ -108,8 +108,8 @@ func TestPasswordLoginSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO users (id) VALUES ('u2');
-		INSERT INTO identifiers VALUES ('u2', 'username', 'user');
+		INSERT INTO users (id, status) VALUES ('u2', 'active');
+		INSERT INTO identifiers (user_id, kind, value, second_factor) VALUES ('u2', 'username', 'user', false);
 		INSERT INTO passwords VALUES ('u2', '`+hash+`')`); err != nil {
 		t.Fatal(err)
 	}
@@ -278,8 +278,8 @@ func TestDisabledUserCannotSignIn(t *testing.T) {
 func defaultRole(t *testing.T, s *Store, key string) {
 	t.Helper()
 	if _, err := s.pool.Exec(context.Background(), `
-		INSERT INTO apis (identifier, name) VALUES ('https://track.example', 'Track') ON CONFLICT DO NOTHING;
-		INSERT INTO roles (api, key, name, default_role) VALUES ('https://track.example', '`+key+`', '`+key+`', true)`); err != nil {
+		INSERT INTO apis (identifier, name, builtin) VALUES ('https://track.example', 'Track', false) ON CONFLICT DO NOTHING;
+		INSERT INTO roles (api, key, name, builtin, default_role) VALUES ('https://track.example', '`+key+`', '`+key+`', false, true)`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -490,8 +490,9 @@ func TestBindingAnIdentifierAtLoginQueuesUserUpdated(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
 	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO applications (client_id, name, type, webhook_url, webhook_secret) VALUES
-		    ('hooked', 'hooked', 'public', 'https://rp.example/hook', '\x00'), ('plain', 'plain', 'public', NULL, NULL)`); err != nil {
+		INSERT INTO applications (client_id, name, type, builtin, refresh_tokens, require_role, token_auth_method, jwks, webhook_url, webhook_secret) VALUES
+		    ('hooked', 'hooked', 'public', false, true, false, 'client_secret_basic', '{"keys": []}'::jsonb, 'https://rp.example/hook', '\x00'),
+		    ('plain', 'plain', 'public', false, true, false, 'client_secret_basic', '{"keys": []}'::jsonb, NULL, NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	queued := func() []string {

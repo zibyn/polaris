@@ -42,128 +42,128 @@ var userEventCases = []struct {
 	want        []hook
 }{
 	{"BindIdentifier", "binds", "", func(ctx context.Context, q *sqlc.Queries) error {
-		return q.BindIdentifier(ctx, sqlc.BindIdentifierParams{UserID: "ALICE", Kind: "phone", Value: "+8613800138000"})
+		return q.BindIdentifier(ctx, sqlc.BindIdentifierParams{UserID: "ALICE", Kind: "phone", Value: "+8613800138000", SecondFactor: false, DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 	}, []hook{updated("ALICE", "phone")}},
 	// BindIdentifier has no "unchanged" form: binding a kind the User already
 	// has is a unique violation, which rolls the whole write back.
 
 	{"ReplaceIdentifier", "new value", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.ReplaceIdentifier(ctx, sqlc.ReplaceIdentifierParams{UserID: "ALICE", Kind: "email", Value: "alice@new.example", ByID: "OWNER", ByType: "user"})
+		_, err := q.ReplaceIdentifier(ctx, sqlc.ReplaceIdentifierParams{UserID: "ALICE", Kind: "email", Value: "alice@new.example", SecondFactor: false, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, []hook{updated("ALICE", "email")}},
 	{"ReplaceIdentifier", "same value", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.ReplaceIdentifier(ctx, sqlc.ReplaceIdentifierParams{UserID: "ALICE", Kind: "email", Value: "alice@example.com", ByID: "OWNER", ByType: "user"})
+		_, err := q.ReplaceIdentifier(ctx, sqlc.ReplaceIdentifierParams{UserID: "ALICE", Kind: "email", Value: "alice@example.com", SecondFactor: false, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, nil},
 
 	{"RemoveIdentifier", "held", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: "ALICE", Kind: "email"})
+		_, err := q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: "ALICE", Kind: "email", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, []hook{updated("ALICE", "email")}},
 	{"RemoveIdentifier", "not held", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: "ALICE", Kind: "phone"})
+		_, err := q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: "ALICE", Kind: "phone", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, nil},
 
 	{"SetProfile", "new nickname", "UPDATE users SET nickname = 'A' WHERE id = 'ALICE'", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", SetNickname: true, Nickname: "B", Set: []byte("{}"), Clear: []string{}})
+		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", SetNickname: true, Nickname: "B", Set: []byte("{}"), DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, Clear: []string{}})
 		return err
 	}, []hook{updated("ALICE", "profile")}},
 	{"SetProfile", "same nickname", "UPDATE users SET nickname = 'A' WHERE id = 'ALICE'", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", SetNickname: true, Nickname: "A", Set: []byte("{}"), Clear: []string{}})
+		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", SetNickname: true, Nickname: "A", Set: []byte("{}"), DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, Clear: []string{}})
 		return err
 	}, nil},
 	{"SetProfile", "clear when none", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", SetNickname: true, Nickname: "", Set: []byte("{}"), Clear: []string{"name"}})
+		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", SetNickname: true, Nickname: "", Set: []byte("{}"), DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, Clear: []string{"name"}})
 		return err
 	}, nil},
 	{"SetProfile", "nickname left alone", "UPDATE users SET nickname = 'A' WHERE id = 'ALICE'", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", Nickname: "", Set: []byte("{}"), Clear: []string{}})
+		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", Nickname: "", Set: []byte("{}"), DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, Clear: []string{}})
 		return err
 	}, nil},
 	{"SetProfile", "new claim", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", Set: []byte(`{"name":"Alice"}`), Clear: []string{}})
+		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", Set: []byte(`{"name":"Alice"}`), DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, Clear: []string{}})
 		return err
 	}, []hook{updated("ALICE", "profile")}},
 	{"SetProfile", "same claim", `UPDATE users SET profile = '{"name":"Alice"}' WHERE id = 'ALICE'`, func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", Set: []byte(`{"name":"Alice"}`), Clear: []string{}})
+		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", Set: []byte(`{"name":"Alice"}`), DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, Clear: []string{}})
 		return err
 	}, nil},
 	{"SetProfile", "claim cleared", `UPDATE users SET profile = '{"name":"Alice"}' WHERE id = 'ALICE'`, func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", Set: []byte("{}"), Clear: []string{"name"}})
+		_, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: "ALICE", Set: []byte("{}"), DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, Clear: []string{"name"}})
 		return err
 	}, []hook{updated("ALICE", "profile")}},
 
 	{"SetAvatar", "new avatar", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "k1"})
+		_, err := q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "k1", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, []hook{updated("ALICE", "profile")}},
 	{"SetAvatar", "same avatar", "UPDATE users SET avatar = 'k1' WHERE id = 'ALICE'", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "k1"})
+		_, err := q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "k1", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, nil},
 
 	{"SetUserRoles", "other Roles", "", func(ctx context.Context, q *sqlc.Queries) error {
-		return q.SetUserRoles(ctx, sqlc.SetUserRolesParams{UserID: "ALICE", Api: "track", Roles: []string{"viewer", "editor"}, ByID: "OWNER", ByType: "user"})
+		return q.SetUserRoles(ctx, sqlc.SetUserRolesParams{UserID: "ALICE", Api: "track", Roles: []string{"viewer", "editor"}, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 	}, []hook{updated("ALICE", "roles")}},
 	{"SetUserRoles", "fewer Roles", "", func(ctx context.Context, q *sqlc.Queries) error {
-		return q.SetUserRoles(ctx, sqlc.SetUserRolesParams{UserID: "ALICE", Api: "track", Roles: []string{}, ByID: "OWNER", ByType: "user"})
+		return q.SetUserRoles(ctx, sqlc.SetUserRolesParams{UserID: "ALICE", Api: "track", Roles: []string{}, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 	}, []hook{updated("ALICE", "roles")}},
 	{"SetUserRoles", "same Roles", "", func(ctx context.Context, q *sqlc.Queries) error {
-		return q.SetUserRoles(ctx, sqlc.SetUserRolesParams{UserID: "ALICE", Api: "track", Roles: []string{"viewer"}, ByID: "OWNER", ByType: "user"})
+		return q.SetUserRoles(ctx, sqlc.SetUserRolesParams{UserID: "ALICE", Api: "track", Roles: []string{"viewer"}, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 	}, nil},
 
 	{"DeleteAPI", "held", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.DeleteAPI(ctx, sqlc.DeleteAPIParams{Identifier: "track", Force: true})
+		_, err := q.DeleteAPI(ctx, sqlc.DeleteAPIParams{Identifier: "track", Force: true, DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, []hook{updated("ALICE", "roles"), updated("BOB", "roles")}},
 	{"DeleteAPI", "held by no one", "DELETE FROM user_roles WHERE api = 'track'", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.DeleteAPI(ctx, sqlc.DeleteAPIParams{Identifier: "track", Force: true})
+		_, err := q.DeleteAPI(ctx, sqlc.DeleteAPIParams{Identifier: "track", Force: true, DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, nil},
 
 	{"DeleteRole", "held", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.DeleteRole(ctx, sqlc.DeleteRoleParams{Api: "track", Key: "editor", Force: true})
+		_, err := q.DeleteRole(ctx, sqlc.DeleteRoleParams{Api: "track", Key: "editor", Force: true, DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, []hook{updated("BOB", "roles")}},
 	{"DeleteRole", "held by no one", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.DeleteRole(ctx, sqlc.DeleteRoleParams{Api: "track", Key: "unused", Force: true})
+		_, err := q.DeleteRole(ctx, sqlc.DeleteRoleParams{Api: "track", Key: "unused", Force: true, DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, nil},
 
 	{"SetUserDisabled", "disable", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: true, ByID: "OWNER", ByType: "user"})
+		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: true, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
 		return err
 	}, []hook{bare("user.disabled", "ALICE")}},
 	{"SetUserDisabled", "enable", "UPDATE users SET disabled_at = now() WHERE id = 'ALICE'", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: false, ByID: "OWNER", ByType: "user"})
+		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: false, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
 		return err
 	}, []hook{bare("user.enabled", "ALICE")}},
 	{"SetUserDisabled", "already enabled", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: false, ByID: "OWNER", ByType: "user"})
+		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: false, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
 		return err
 	}, nil},
 	{"SetUserDisabled", "already disabled", "UPDATE users SET disabled_at = now() WHERE id = 'ALICE'", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: true, ByID: "OWNER", ByType: "user"})
+		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: true, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
 		return err
 	}, nil},
 
 	{"DeleteUser", "exists", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: "ALICE", ByID: "OWNER", ByType: "user"})
+		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: "ALICE", ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
 		return err
 	}, []hook{bare("user.deleted", "ALICE")}},
 	{"DeleteUser", "no such User", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: "NOBODY", ByID: "OWNER", ByType: "user"})
+		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: "NOBODY", ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
 		return err
 	}, nil},
 
 	// Sign-up: a new User, with the default Roles and an Identifier, is not
 	// an update of anyone.
 	{"CreateUser", "with a default Role", "UPDATE roles SET default_role = true WHERE api = 'track' AND key = 'viewer'", func(ctx context.Context, q *sqlc.Queries) error {
-		return q.CreateUser(ctx, "CAROL")
+		return q.CreateUser(ctx, sqlc.CreateUserParams{ID: "CAROL", Status: "active"})
 	}, nil},
-	{"AddIdentifier", "on sign-up", "INSERT INTO users (id) VALUES ('CAROL')", func(ctx context.Context, q *sqlc.Queries) error {
-		return q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: "CAROL", Kind: "email", Value: "carol@example.com"})
+	{"AddIdentifier", "on sign-up", "INSERT INTO users (id, status) VALUES ('CAROL', 'active')", func(ctx context.Context, q *sqlc.Queries) error {
+		return q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: "CAROL", Kind: "email", Value: "carol@example.com", SecondFactor: false})
 	}, nil},
 }
 
@@ -177,13 +177,13 @@ func TestUserEventQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO applications (client_id, name, type, webhook_url, webhook_secret) VALUES
-			('hooked', 'hooked', 'public', 'https://rp.example/hook', 'x'),
-			('plain', 'plain', 'public', NULL, NULL);
-		INSERT INTO apis (identifier, name) VALUES ('track', 'Track');
-		INSERT INTO roles (api, key, name) VALUES ('track', 'viewer', 'V'), ('track', 'editor', 'E'), ('track', 'unused', 'U');
-		INSERT INTO users (id) VALUES ('ALICE'), ('BOB');
-		INSERT INTO identifiers (user_id, kind, value) VALUES ('ALICE', 'email', 'alice@example.com');
+		INSERT INTO applications (client_id, name, type, builtin, refresh_tokens, require_role, token_auth_method, jwks, webhook_url, webhook_secret) VALUES
+			('hooked', 'hooked', 'public', false, true, false, 'client_secret_basic', '{"keys": []}'::jsonb, 'https://rp.example/hook', 'x'),
+			('plain', 'plain', 'public', false, true, false, 'client_secret_basic', '{"keys": []}'::jsonb, NULL, NULL);
+		INSERT INTO apis (identifier, name, builtin) VALUES ('track', 'Track', false);
+		INSERT INTO roles (api, key, name, builtin, default_role) VALUES ('track', 'viewer', 'V', false, false), ('track', 'editor', 'E', false, false), ('track', 'unused', 'U', false, false);
+		INSERT INTO users (id, status) VALUES ('ALICE', 'active'), ('BOB', 'active');
+		INSERT INTO identifiers (user_id, kind, value, second_factor) VALUES ('ALICE', 'email', 'alice@example.com', false);
 		INSERT INTO user_roles (user_id, api, role) VALUES ('ALICE', 'track', 'viewer'), ('BOB', 'track', 'editor');
 	`); err != nil {
 		t.Fatal(err)
@@ -255,7 +255,7 @@ func queued(t *testing.T, tx pgx.Tx) []hook {
 }
 
 // Every query that queues a User event (an INSERT INTO webhook_deliveries
-// without a kind, so 'webhook') must be in userEventCases with a write that
+// whose payload carries a type, so 'webhook') must be in userEventCases with a write that
 // queues something, so a new one cannot go untested.
 func TestUserEventQueriesAllListed(t *testing.T) {
 	files, err := filepath.Glob("queries/*.sql")
@@ -276,7 +276,7 @@ func TestUserEventQueriesAllListed(t *testing.T) {
 			if i+1 < len(ms) {
 				end = ms[i+1][0]
 			}
-			if strings.Contains(src[m[0]:end], "INSERT INTO webhook_deliveries (client_id, payload)") {
+			if strings.Contains(src[m[0]:end], "INSERT INTO webhook_deliveries") && strings.Contains(src[m[0]:end], "jsonb_build_object('type'") {
 				calling = append(calling, src[m[2]:m[3]])
 			}
 		}

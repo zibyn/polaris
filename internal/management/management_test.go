@@ -81,12 +81,12 @@ func (e *env) user(sub string, roles []string, idents ...string) {
 	e.t.Helper()
 	ctx := context.Background()
 	q := sqlc.New(e.pool)
-	if err := q.CreateUser(ctx, sub); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: sub, Status: "active"}); err != nil {
 		e.t.Fatal(err)
 	}
 	for _, id := range idents {
 		kind, value, _ := strings.Cut(id, ":")
-		if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value}); err != nil {
+		if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value, SecondFactor: false}); err != nil {
 			e.t.Fatal(err)
 		}
 	}
@@ -288,7 +288,7 @@ func TestOnlyAdminsWithValidTokens(t *testing.T) {
 
 	// Any Management API Role makes an admin, even one with no Permissions.
 	if _, err := e.pool.Exec(context.Background(), `
-		INSERT INTO roles (api, key, name) VALUES ('urn:polaris:management-api', 'empty', 'Empty');
+		INSERT INTO roles (api, key, name, builtin, default_role) VALUES ('urn:polaris:management-api', 'empty', 'Empty', false, false);
 		INSERT INTO user_roles VALUES ('DAVE', 'urn:polaris:management-api', 'empty')`); err != nil {
 		t.Fatal(err)
 	}

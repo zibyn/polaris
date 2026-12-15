@@ -97,7 +97,7 @@ func TestChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyring, _ := crypt.NewKeyring(1, map[byte][]byte{1: bytes.Repeat([]byte{7}, 32)})
-	if err := sqlc.New(pool).CreateUser(ctx, "ALICE"); err != nil {
+	if err := sqlc.New(pool).CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	s := twofactor.New(pool, keyring)
@@ -243,11 +243,11 @@ func TestUnbindWhileRemovingTheOtherFactor(t *testing.T) {
 	}
 	keyring, _ := crypt.NewKeyring(1, map[byte][]byte{1: bytes.Repeat([]byte{7}, 32)})
 	q := sqlc.New(pool)
-	if err := q.CreateUser(ctx, "ALICE"); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	for kind, value := range map[string]string{"phone": "+8613800138000", "email": "alice@example.com"} {
-		if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: "ALICE", Kind: kind, Value: value}); err != nil {
+		if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: "ALICE", Kind: kind, Value: value, SecondFactor: false}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := pool.Exec(ctx, "INSERT INTO channels (kind, plugin, config, version) VALUES ($1, 'webhook', '{}', 1)", kind); err != nil {
@@ -295,7 +295,7 @@ func TestLastUsesPasskeyCount(t *testing.T) {
 	}
 	keyring, _ := crypt.NewKeyring(1, map[byte][]byte{1: bytes.Repeat([]byte{7}, 32)})
 	q := sqlc.New(pool)
-	if err := q.CreateUser(ctx, "ALICE"); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, "INSERT INTO two_factor (user_id) VALUES ('ALICE')"); err != nil {
@@ -303,8 +303,8 @@ func TestLastUsesPasskeyCount(t *testing.T) {
 	}
 	addPasskey := func() {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO passkeys (user_id, credential_id, public_key, sign_count, aaguid, backup_eligible, backup_state, name)
-			VALUES ('ALICE', decode(replace(gen_random_uuid()::text, '-', ''), 'hex'), '\x00'::bytea, 0, gen_random_uuid(), true, true, 'Passkey')`); err != nil {
+			INSERT INTO passkeys (id, user_id, credential_id, public_key, sign_count, aaguid, backup_eligible, backup_state, name)
+			VALUES (replace(gen_random_uuid()::text, '-', ''), 'ALICE', decode(replace(gen_random_uuid()::text, '-', ''), 'hex'), '\x00'::bytea, 0, gen_random_uuid(), true, true, 'Passkey')`); err != nil {
 			t.Fatal(err)
 		}
 	}

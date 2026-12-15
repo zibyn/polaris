@@ -162,8 +162,10 @@ func (q *Queries) ConsumeJTI(ctx context.Context, arg ConsumeJTIParams) (int64, 
 }
 
 const createApplication = `-- name: CreateApplication :exec
-INSERT INTO applications (client_id, name, type, secret_hash, redirect_uris, post_logout_redirect_uris, default_api, backchannel_logout_uri)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO applications (client_id, name, type, secret_hash, redirect_uris, post_logout_redirect_uris, default_api, backchannel_logout_uri,
+                          builtin, refresh_tokens, require_role, token_auth_method, jwks)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+        $9, $10, $11, $12, $13)
 `
 
 type CreateApplicationParams struct {
@@ -175,6 +177,11 @@ type CreateApplicationParams struct {
 	PostLogoutRedirectUris []string
 	DefaultApi             pgtype.Text
 	BackchannelLogoutUri   pgtype.Text
+	Builtin                bool
+	RefreshTokens          bool
+	RequireRole            bool
+	TokenAuthMethod        string
+	Jwks                   []byte
 }
 
 func (q *Queries) CreateApplication(ctx context.Context, arg CreateApplicationParams) error {
@@ -187,6 +194,11 @@ func (q *Queries) CreateApplication(ctx context.Context, arg CreateApplicationPa
 		arg.PostLogoutRedirectUris,
 		arg.DefaultApi,
 		arg.BackchannelLogoutUri,
+		arg.Builtin,
+		arg.RefreshTokens,
+		arg.RequireRole,
+		arg.TokenAuthMethod,
+		arg.Jwks,
 	)
 	return err
 }
@@ -238,8 +250,9 @@ WITH spent AS (
     WHERE sessions.id IN (SELECT spent.session_id FROM spent) AND sessions.ended_at IS NULL
     RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 ), logout AS (
-    INSERT INTO webhook_deliveries (client_id, kind, payload)
-    SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $2::text || ':' || e.id || ':' || a.client_id, a.client_id, $3::text, $4::int,
+           jsonb_build_object('sub', e.user_id, 'sid', e.id)
     FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
     WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 ), dropped AS (
@@ -249,10 +262,22 @@ INSERT INTO audit_log (event, sub, detail)
 SELECT 'refresh_token.reused', ended.user_id, jsonb_build_object('session', ended.id) FROM ended
 `
 
+type EndReusedRefreshTokenParams struct {
+	Hash             []byte
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
+}
+
 // A spent refresh token came back: end its grant's Session (a grant outside
 // any Session is deleted instead), queuing its logout tokens, and audit it.
-func (q *Queries) EndReusedRefreshToken(ctx context.Context, hash []byte) error {
-	_, err := q.db.Exec(ctx, endReusedRefreshToken, hash)
+func (q *Queries) EndReusedRefreshToken(ctx context.Context, arg EndReusedRefreshTokenParams) error {
+	_, err := q.db.Exec(ctx, endReusedRefreshToken,
+		arg.Hash,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
+	)
 	return err
 }
 
@@ -543,8 +568,8 @@ func (q *Queries) SaveChallengeSession(ctx context.Context, arg SaveChallengeSes
 
 const saveGrant = `-- name: SaveGrant :exec
 WITH g AS (
-    INSERT INTO oidc_grants (id, auth_code_hash, refresh_token_hash, expires_at, session_id, sealed)
-    VALUES ($2, $3, $4, $5, $6, $7)
+    INSERT INTO oidc_grants (id, auth_code_hash, refresh_token_hash, expires_at, session_id, sealed, auth_code_spent)
+    VALUES ($5, $6, $7, $8, $9, $10, $11)
     ON CONFLICT (id) DO UPDATE SET
         auth_code_hash = EXCLUDED.auth_code_hash,
         refresh_token_hash = EXCLUDED.refresh_token_hash,
@@ -553,22 +578,26 @@ WITH g AS (
     RETURNING session_id
 ), issued AS (
     INSERT INTO session_applications (session_id, client_id)
-    SELECT g.session_id, $1 FROM g WHERE g.session_id IS NOT NULL
+    SELECT g.session_id, $4 FROM g WHERE g.session_id IS NOT NULL
     ON CONFLICT DO NOTHING
 ), ended AS (
     UPDATE sessions SET ended_at = now()
-    WHERE $8::boolean AND sessions.id_hash IS NULL AND sessions.ended_at IS NULL
+    WHERE $12::boolean AND sessions.id_hash IS NULL AND sessions.ended_at IS NULL
       AND sessions.id = (SELECT g.session_id FROM g)
     RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 )
-INSERT INTO webhook_deliveries (client_id, kind, payload)
-SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+SELECT $1::text || ':' || e.id || ':' || a.client_id, a.client_id, $2::text, $3::int,
+       jsonb_build_object('sub', e.user_id, 'sid', e.id)
 FROM ended e JOIN applications a
-  ON a.client_id = $1 OR a.client_id IN (SELECT sa.client_id FROM session_applications sa WHERE sa.session_id = e.id)
+  ON a.client_id = $4 OR a.client_id IN (SELECT sa.client_id FROM session_applications sa WHERE sa.session_id = e.id)
 WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 `
 
 type SaveGrantParams struct {
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
 	ClientID         string
 	ID               string
 	AuthCodeHash     []byte
@@ -576,6 +605,7 @@ type SaveGrantParams struct {
 	ExpiresAt        pgtype.Timestamptz
 	SessionID        pgtype.Text
 	Sealed           []byte
+	AuthCodeSpent    bool
 	Revoked          bool
 }
 
@@ -586,6 +616,9 @@ type SaveGrantParams struct {
 // Back-Channel Logout.
 func (q *Queries) SaveGrant(ctx context.Context, arg SaveGrantParams) error {
 	_, err := q.db.Exec(ctx, saveGrant,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
 		arg.ClientID,
 		arg.ID,
 		arg.AuthCodeHash,
@@ -593,6 +626,7 @@ func (q *Queries) SaveGrant(ctx context.Context, arg SaveGrantParams) error {
 		arg.ExpiresAt,
 		arg.SessionID,
 		arg.Sealed,
+		arg.AuthCodeSpent,
 		arg.Revoked,
 	)
 	return err

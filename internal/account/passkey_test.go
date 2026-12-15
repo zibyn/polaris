@@ -2,6 +2,7 @@ package account_test
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -47,9 +48,9 @@ func (e *env) passkey(sub, name string) string {
 	e.t.Helper()
 	var id string
 	err := e.pool.QueryRow(context.Background(), `
-		INSERT INTO passkeys (user_id, credential_id, public_key, sign_count, aaguid, backup_eligible, backup_state, name)
-		VALUES ($1, decode(replace(gen_random_uuid()::text, '-', ''), 'hex'), '\x00'::bytea, 0, gen_random_uuid(), true, true, $2)
-		RETURNING id`, sub, name).Scan(&id)
+		INSERT INTO passkeys (id, user_id, credential_id, public_key, sign_count, aaguid, backup_eligible, backup_state, name)
+		VALUES ($3, $1, decode(replace(gen_random_uuid()::text, '-', ''), 'hex'), '\x00'::bytea, 0, gen_random_uuid(), true, true, $2)
+		RETURNING id`, sub, name, rand.Text()).Scan(&id)
 	if err != nil {
 		e.t.Fatal(err)
 	}

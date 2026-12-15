@@ -91,11 +91,7 @@ type CallerRow struct {
 func (q *Queries) Caller(ctx context.Context, arg CallerParams) (CallerRow, error) {
 	row := q.db.QueryRow(ctx, caller, arg.Sub, arg.Api)
 	var i CallerRow
-	err := row.Scan(
-		&i.Admin,
-		&i.Permissions,
-		&i.TwoFactorRequired,
-	)
+	err := row.Scan(&i.Admin, &i.Permissions, &i.TwoFactorRequired)
 	return i, err
 }
 
@@ -106,8 +102,10 @@ WITH gone AS (
       AND ($1::boolean OR NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.api = apis.identifier))
     RETURNING apis.identifier
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', h.user_id, 'changed', '{roles}'::text[])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $5::text || ':' || h.user_id || ':' || a.client_id, a.client_id,
+           $6::text, $7::int,
+           jsonb_build_object('type', 'user.updated', 'sub', h.user_id, 'changed', '{roles}'::text[])
     FROM (SELECT DISTINCT ur.user_id FROM user_roles ur JOIN gone ON ur.api = gone.identifier) h JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -115,10 +113,13 @@ SELECT 'api.deleted', NULL, jsonb_build_object('api', gone.identifier, 'force', 
 `
 
 type DeleteAPIParams struct {
-	Force      bool
-	ByID       string
-	ByType     string
-	Identifier string
+	Force            bool
+	ByID             string
+	ByType           string
+	Identifier       string
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
 }
 
 // Its Permissions, Roles and their assignments go with it, but only when
@@ -130,6 +131,9 @@ func (q *Queries) DeleteAPI(ctx context.Context, arg DeleteAPIParams) (int64, er
 		arg.ByID,
 		arg.ByType,
 		arg.Identifier,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
 	)
 	if err != nil {
 		return 0, err
@@ -196,8 +200,10 @@ WITH gone AS (
                                  AND NOT EXISTS (SELECT 1 FROM application_roles ar WHERE ar.api = roles.api AND ar.role = roles.key))
     RETURNING roles.api, roles.key
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', ur.user_id, 'changed', '{roles}'::text[])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $6::text || ':' || ur.user_id || ':' || a.client_id, a.client_id,
+           $7::text, $8::int,
+           jsonb_build_object('type', 'user.updated', 'sub', ur.user_id, 'changed', '{roles}'::text[])
     FROM user_roles ur JOIN gone ON ur.api = gone.api AND ur.role = gone.key JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -205,11 +211,14 @@ SELECT 'role.deleted', NULL, jsonb_build_object('api', gone.api, 'key', gone.key
 `
 
 type DeleteRoleParams struct {
-	Force  bool
-	ByID   string
-	ByType string
-	Api    string
-	Key    string
+	Force            bool
+	ByID             string
+	ByType           string
+	Api              string
+	Key              string
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
 }
 
 // Its assignments go with it (user_roles and application_roles cascade), but
@@ -222,6 +231,9 @@ func (q *Queries) DeleteRole(ctx context.Context, arg DeleteRoleParams) (int64, 
 		arg.ByType,
 		arg.Api,
 		arg.Key,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
 	)
 	if err != nil {
 		return 0, err
@@ -249,15 +261,19 @@ WITH gone AS (
     UPDATE audit_log SET detail = detail - 'ip' - 'ua'
     WHERE audit_log.sub IN (SELECT gone.id FROM gone)
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.deleted', 'sub', gone.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $4::text || ':u:' || gone.id || ':' || a.client_id, a.client_id,
+           $5::text, $6::int,
+           jsonb_build_object('type', 'user.deleted', 'sub', gone.id)
     FROM gone JOIN applications a ON a.webhook_url IS NOT NULL
 ), ended AS (
     SELECT s.id, s.user_id, s.lapses_at > now() AS live
     FROM sessions s WHERE s.user_id IN (SELECT gone.id FROM gone) AND s.ended_at IS NULL
 ), logout AS (
-    INSERT INTO webhook_deliveries (client_id, kind, payload)
-    SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $4::text || ':l:' || e.id || ':' || a.client_id, a.client_id,
+           $7::text, $6::int,
+           jsonb_build_object('sub', e.user_id, 'sid', e.id)
     FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
     WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 )
@@ -266,9 +282,13 @@ SELECT 'user.deleted', gone.id, jsonb_build_object('by', $1::text, 'byType', NUL
 `
 
 type DeleteUserParams struct {
-	ByID   string
-	ByType string
-	UserID string
+	ByID             string
+	ByType           string
+	UserID           string
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
+	LogoutKind       string
 }
 
 // Deletes a User with everything of theirs (foreign keys cascade); their
@@ -277,7 +297,15 @@ type DeleteUserParams struct {
 // webhook and a logout token for each of their live Sessions (read before
 // the cascade takes them).
 func (q *Queries) DeleteUser(ctx context.Context, arg DeleteUserParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteUser, arg.ByID, arg.ByType, arg.UserID)
+	result, err := q.db.Exec(ctx, deleteUser,
+		arg.ByID,
+		arg.ByType,
+		arg.UserID,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
+		arg.LogoutKind,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -333,7 +361,7 @@ func (q *Queries) GetSettings(ctx context.Context) (GetSettingsRow, error) {
 }
 
 const getUser = `-- name: GetUser :one
-SELECT u.id, u.created_at, u.disabled_at, u.pending,
+SELECT u.id, u.created_at, u.disabled_at, (u.status = 'pending' AND u.disabled_at IS NULL)::boolean AS pending,
        COALESCE((SELECT json_agg(json_build_object('kind', i.kind, 'value', i.value) ORDER BY i.kind)
                  FROM identifiers i WHERE i.user_id = u.id), '[]')::jsonb AS identifiers,
        COALESCE((SELECT json_agg(json_build_object('api', r.api, 'key', r.key, 'name', r.name) ORDER BY r.api, r.key)
@@ -380,17 +408,32 @@ func (q *Queries) GetUser(ctx context.Context, id string) (GetUserRow, error) {
 }
 
 const insertApplication = `-- name: InsertApplication :exec
-INSERT INTO applications (client_id, name, type, secret_hash) VALUES ($1, '', $2, $3)
+INSERT INTO applications (client_id, name, type, secret_hash, builtin, refresh_tokens, require_role, token_auth_method, jwks)
+VALUES ($1, '', $2, $3, $4, $5, $6, $7, $8)
 `
 
 type InsertApplicationParams struct {
-	ClientID   string
-	Type       string
-	SecretHash []byte
+	ClientID        string
+	Type            string
+	SecretHash      []byte
+	Builtin         bool
+	RefreshTokens   bool
+	RequireRole     bool
+	TokenAuthMethod string
+	Jwks            []byte
 }
 
 func (q *Queries) InsertApplication(ctx context.Context, arg InsertApplicationParams) error {
-	_, err := q.db.Exec(ctx, insertApplication, arg.ClientID, arg.Type, arg.SecretHash)
+	_, err := q.db.Exec(ctx, insertApplication,
+		arg.ClientID,
+		arg.Type,
+		arg.SecretHash,
+		arg.Builtin,
+		arg.RefreshTokens,
+		arg.RequireRole,
+		arg.TokenAuthMethod,
+		arg.Jwks,
+	)
 	return err
 }
 
@@ -673,7 +716,7 @@ func (q *Queries) ListRoles(ctx context.Context) ([]ListRolesRow, error) {
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT u.id, u.created_at, u.disabled_at, u.pending,
+SELECT u.id, u.created_at, u.disabled_at, (u.status = 'pending' AND u.disabled_at IS NULL)::boolean AS pending,
        COALESCE((SELECT json_agg(json_build_object('kind', i.kind, 'value', i.value) ORDER BY i.kind)
                  FROM identifiers i WHERE i.user_id = u.id), '[]')::jsonb AS identifiers,
        COALESCE((SELECT json_agg(json_build_object('api', r.api, 'key', r.key, 'name', r.name) ORDER BY r.api, r.key)
@@ -689,10 +732,10 @@ WHERE ($1::text = ''
        OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.api = $3 AND ur.role = $2))
   AND ($4::text = ''
        OR EXISTS (SELECT 1 FROM external_identities e WHERE e.user_id = u.id AND e.provider = $4))
-  -- 待激活 by users.pending, the one definition; 剩下的一律算
-  -- active, 被禁用的 User 也在那一侧 —— 他根本登录不了.
+  -- 待激活 predicate: status pending and not disabled; disabled wins.
+  -- 剩下的一律算 active, 被禁用的 User 也在那一侧 —— 他根本登录不了.
   AND ($5::text = 'any'
-       OR ($5::text = 'pending') = u.pending)
+       OR ($5::text = 'pending') = (u.status = 'pending' AND u.disabled_at IS NULL))
 ORDER BY u.created_at DESC, u.id
 LIMIT $7 OFFSET $6
 `
@@ -859,7 +902,7 @@ func (q *Queries) OverviewTrend(ctx context.Context) ([]OverviewTrendRow, error)
 
 const putAPI = `-- name: PutAPI :execrows
 WITH put AS (
-    INSERT INTO apis (identifier, name) VALUES ($3, $4)
+    INSERT INTO apis (identifier, name, builtin) VALUES ($3, $4, $5)
     ON CONFLICT (identifier) DO UPDATE SET name = EXCLUDED.name WHERE NOT apis.builtin
     RETURNING apis.identifier
 )
@@ -872,6 +915,7 @@ type PutAPIParams struct {
 	ByType     string
 	Identifier string
 	Name       string
+	Builtin    bool
 }
 
 // Audited with who did it; no row for a built-in API.
@@ -881,6 +925,7 @@ func (q *Queries) PutAPI(ctx context.Context, arg PutAPIParams) (int64, error) {
 		arg.ByType,
 		arg.Identifier,
 		arg.Name,
+		arg.Builtin,
 	)
 	if err != nil {
 		return 0, err
@@ -890,7 +935,7 @@ func (q *Queries) PutAPI(ctx context.Context, arg PutAPIParams) (int64, error) {
 
 const putPermission = `-- name: PutPermission :exec
 WITH put AS (
-    INSERT INTO permissions (api, key, name) VALUES ($1, $2, $5)
+    INSERT INTO permissions (api, key, name, builtin) VALUES ($1, $2, $5, $6)
     ON CONFLICT (api, key) DO UPDATE SET name = EXCLUDED.name
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -898,11 +943,12 @@ VALUES ('permission.saved', NULL, jsonb_build_object('api', $1::text, 'key', $2:
 `
 
 type PutPermissionParams struct {
-	Api    string
-	Key    string
-	ByID   string
-	ByType string
-	Name   string
+	Api     string
+	Key     string
+	ByID    string
+	ByType  string
+	Name    string
+	Builtin bool
 }
 
 // Audited with who did it.
@@ -913,12 +959,13 @@ func (q *Queries) PutPermission(ctx context.Context, arg PutPermissionParams) er
 		arg.ByID,
 		arg.ByType,
 		arg.Name,
+		arg.Builtin,
 	)
 	return err
 }
 
 const putRole = `-- name: PutRole :execrows
-INSERT INTO roles (api, key, name, default_role) VALUES ($1, $2, $3, $4)
+INSERT INTO roles (api, key, name, builtin, default_role) VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (api, key) DO UPDATE SET name = EXCLUDED.name, default_role = EXCLUDED.default_role WHERE NOT roles.builtin
 `
 
@@ -926,6 +973,7 @@ type PutRoleParams struct {
 	Api         string
 	Key         string
 	Name        string
+	Builtin     bool
 	DefaultRole bool
 }
 
@@ -936,6 +984,7 @@ func (q *Queries) PutRole(ctx context.Context, arg PutRoleParams) (int64, error)
 		arg.Api,
 		arg.Key,
 		arg.Name,
+		arg.Builtin,
 		arg.DefaultRole,
 	)
 	if err != nil {
@@ -1137,16 +1186,20 @@ WITH changed AS (
     WHERE users.id = $4 AND (users.disabled_at IS NOT NULL) <> $1::boolean
     RETURNING users.id
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', CASE WHEN $1::boolean THEN 'user.disabled' ELSE 'user.enabled' END, 'sub', changed.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $5::text || ':u:' || changed.id || ':' || a.client_id, a.client_id,
+           $6::text, $7::int,
+           jsonb_build_object('type', CASE WHEN $1::boolean THEN 'user.disabled' ELSE 'user.enabled' END, 'sub', changed.id)
     FROM changed JOIN applications a ON a.webhook_url IS NOT NULL
 ), ended AS (
     UPDATE sessions SET ended_at = now()
     WHERE sessions.user_id IN (SELECT changed.id FROM changed) AND $1::boolean AND sessions.ended_at IS NULL
     RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 ), logout AS (
-    INSERT INTO webhook_deliveries (client_id, kind, payload)
-    SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $5::text || ':l:' || e.id || ':' || a.client_id, a.client_id,
+           $8::text, $7::int,
+           jsonb_build_object('sub', e.user_id, 'sid', e.id)
     FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
     WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 )
@@ -1156,10 +1209,14 @@ FROM changed
 `
 
 type SetUserDisabledParams struct {
-	Disabled bool
-	ByID     string
-	ByType   string
-	UserID   string
+	Disabled         bool
+	ByID             string
+	ByType           string
+	UserID           string
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
+	LogoutKind       string
 }
 
 // Disables or restores a User; disabling ends all their Sessions, queuing
@@ -1171,6 +1228,10 @@ func (q *Queries) SetUserDisabled(ctx context.Context, arg SetUserDisabledParams
 		arg.ByID,
 		arg.ByType,
 		arg.UserID,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
+		arg.LogoutKind,
 	)
 	if err != nil {
 		return 0, err
@@ -1189,8 +1250,10 @@ WITH gone AS (
     ON CONFLICT DO NOTHING
     RETURNING user_roles.user_id
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', $1::text, 'changed', '{roles}'::text[])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $6::text || ':' || $1::text || ':' || a.client_id, a.client_id,
+           $7::text, $8::int,
+           jsonb_build_object('type', 'user.updated', 'sub', $1::text, 'changed', '{roles}'::text[])
     FROM applications a
     WHERE a.webhook_url IS NOT NULL AND (EXISTS (SELECT 1 FROM gone) OR EXISTS (SELECT 1 FROM added))
 )
@@ -1199,11 +1262,14 @@ VALUES ('roles.assigned', $1::text, jsonb_build_object('api', $2::text, 'roles',
 `
 
 type SetUserRolesParams struct {
-	UserID string
-	Api    string
-	Roles  []string
-	ByID   string
-	ByType string
+	UserID           string
+	Api              string
+	Roles            []string
+	ByID             string
+	ByType           string
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
 }
 
 // Makes roles a User's Roles on an API; audited with who did it, and queues
@@ -1215,6 +1281,9 @@ func (q *Queries) SetUserRoles(ctx context.Context, arg SetUserRolesParams) erro
 		arg.Roles,
 		arg.ByID,
 		arg.ByType,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
 	)
 	return err
 }

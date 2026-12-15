@@ -5,6 +5,7 @@ package pow
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
@@ -42,6 +43,15 @@ func New(ctx context.Context, pool *pgxpool.Pool) (*PoW, error) {
 	secret, err := q.PoWSecret(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if secret == "" {
+		secret = cryptorand.Text() + cryptorand.Text()
+		if _, err := q.EnsurePoWSecret(ctx, secret); err != nil {
+			return nil, err
+		}
+		if secret, err = q.PoWSecret(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return &PoW{q: q, secret: secret}, nil
 }

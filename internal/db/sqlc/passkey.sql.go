@@ -13,20 +13,21 @@ import (
 
 const addPasskey = `-- name: AddPasskey :one
 WITH put AS (
-    INSERT INTO passkeys (user_id, credential_id, public_key, sign_count, aaguid,
+    INSERT INTO passkeys (id, user_id, credential_id, public_key, sign_count, aaguid,
                           backup_eligible, backup_state, transports, name)
-    VALUES ($1, $2, $3, $4, $5,
-            $6, $7, $8, $9)
+    VALUES ($1, $2, $3, $4, $5, $6,
+            $7, $8, $9, $10)
     ON CONFLICT DO NOTHING
     RETURNING id, name, created_at
 ), audit AS (
     INSERT INTO audit_log (event, sub, detail)
-    SELECT 'passkey.added', $1::text, jsonb_build_object('by', $10::text, 'byType', NULLIF($11::text, ''), 'name', put.name) FROM put
+    SELECT 'passkey.added', $2::text, jsonb_build_object('by', $11::text, 'byType', NULLIF($12::text, ''), 'name', put.name) FROM put
 )
 SELECT id, name, created_at FROM put
 `
 
 type AddPasskeyParams struct {
+	ID             string
 	UserID         string
 	CredentialID   []byte
 	PublicKey      []byte
@@ -49,6 +50,7 @@ type AddPasskeyRow struct {
 // Audited as passkey.added. No row when the credential already exists.
 func (q *Queries) AddPasskey(ctx context.Context, arg AddPasskeyParams) (AddPasskeyRow, error) {
 	row := q.db.QueryRow(ctx, addPasskey,
+		arg.ID,
 		arg.UserID,
 		arg.CredentialID,
 		arg.PublicKey,

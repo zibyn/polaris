@@ -175,6 +175,7 @@ func (s *Store) Update(ctx context.Context, sub string, p Patch, by audit.Actor)
 		return err
 	}
 	arg.UserID = sub
+	arg.DeliveryID, arg.DeliveryKind, arg.DeliveryAttempts = rand.Text(), "webhook", 0
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if n, err := q.SetProfile(ctx, arg); err != nil {
@@ -391,7 +392,8 @@ func (s *Store) replaceAvatar(ctx context.Context, sub, key string, put func(blo
 		if err := put(store); err != nil {
 			return err
 		}
-		if n, err := q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: sub, Avatar: key, Old: old}); err != nil {
+		if n, err := q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: sub, Avatar: key, Old: old,
+			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0}); err != nil {
 			return err
 		} else if n == 0 {
 			return db.ErrConflict // replaced or deleted since UserAvatar; rolls back the new blob
@@ -499,7 +501,8 @@ func FetchAvatar(ctx context.Context, rawURL string) ([]byte, error) {
 func Seed(ctx context.Context, q *sqlc.Queries, sub, name string, avatar []byte) error {
 	if n, err := checkClaim("name", name); err == nil && n != "" {
 		set, _ := json.Marshal(map[string]string{"name": n})
-		if _, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: sub, Set: set, Clear: []string{}}); err != nil {
+		if _, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: sub, Set: set, Clear: []string{},
+			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0}); err != nil {
 			return err
 		}
 	}
@@ -510,6 +513,7 @@ func Seed(ctx context.Context, q *sqlc.Queries, sub, name string, avatar []byte)
 	if err := blob.NewPG(q).Put(ctx, key, avatar, "image/jpeg"); err != nil {
 		return err
 	}
-	_, err := q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: sub, Avatar: key, Old: ""})
+	_, err := q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: sub, Avatar: key, Old: "",
+		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0})
 	return err
 }

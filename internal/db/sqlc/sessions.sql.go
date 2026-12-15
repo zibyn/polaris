@@ -13,20 +13,21 @@ import (
 
 const createSession = `-- name: CreateSession :one
 WITH p AS (
-    SELECT COALESCE((SELECT session_idle_timeout FROM applications WHERE applications.client_id = $2),
-                    make_interval(secs => $9::int)) AS idle,
-           COALESCE((SELECT session_max_lifetime FROM applications WHERE applications.client_id = $2),
-                    make_interval(secs => $10::int)) AS cap
+    SELECT COALESCE((SELECT session_idle_timeout FROM applications WHERE applications.client_id = $3),
+                    make_interval(secs => $10::int)) AS idle,
+           COALESCE((SELECT session_max_lifetime FROM applications WHERE applications.client_id = $3),
+                    make_interval(secs => $11::int)) AS cap
 )
-INSERT INTO sessions (id_hash, client_id, user_id, auth_time, amr, login_method, ip, user_agent, idle_timeout, max_lifetime, lapses_at)
-SELECT $1, $2::text, u.id, $3, $4, $5::text, $6, $7,
-       p.idle, p.cap, LEAST(now() + p.idle, $3::timestamptz + p.cap)
+INSERT INTO sessions (id, id_hash, client_id, user_id, auth_time, amr, login_method, ip, user_agent, idle_timeout, max_lifetime, lapses_at)
+SELECT $1, $2, $3::text, u.id, $4, $5, $6::text, $7, $8,
+       p.idle, p.cap, LEAST(now() + p.idle, $4::timestamptz + p.cap)
 FROM users u, p
-WHERE u.id = $8 AND u.disabled_at IS NULL
+WHERE u.id = $9 AND u.disabled_at IS NULL
 RETURNING id, EXTRACT(EPOCH FROM idle_timeout)::integer AS idle_secs
 `
 
 type CreateSessionParams struct {
+	ID              string
 	IDHash          []byte
 	ClientID        string
 	AuthTime        pgtype.Timestamptz
@@ -53,6 +54,7 @@ type CreateSessionRow struct {
 // Every query that moves last_seen_at or auth_time sets it the same way.
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (CreateSessionRow, error) {
 	row := q.db.QueryRow(ctx, createSession,
+		arg.ID,
 		arg.IDHash,
 		arg.ClientID,
 		arg.AuthTime,
@@ -85,16 +87,29 @@ WITH ended AS (
     UPDATE sessions SET ended_at = now() WHERE id_hash = $1 AND ended_at IS NULL
     RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 )
-INSERT INTO webhook_deliveries (client_id, kind, payload)
-SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+SELECT $2::text || ':' || e.id || ':' || a.client_id, a.client_id, $3::text, $4::int,
+       jsonb_build_object('sub', e.user_id, 'sid', e.id)
 FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
 WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 `
 
+type EndBrowserSessionParams struct {
+	IDHash           []byte
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
+}
+
 // Queues a logout token for each Application a live Session issued tokens
 // to (ADR 0022); a lapsed one was ended by nobody and sends nothing.
-func (q *Queries) EndBrowserSession(ctx context.Context, idHash []byte) error {
-	_, err := q.db.Exec(ctx, endBrowserSession, idHash)
+func (q *Queries) EndBrowserSession(ctx context.Context, arg EndBrowserSessionParams) error {
+	_, err := q.db.Exec(ctx, endBrowserSession,
+		arg.IDHash,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
+	)
 	return err
 }
 
@@ -104,8 +119,9 @@ WITH ended AS (
     WHERE sessions.id = $3 AND sessions.user_id = $4 AND sessions.ended_at IS NULL AND sessions.lapses_at > now()
     RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 ), logout AS (
-    INSERT INTO webhook_deliveries (client_id, kind, payload)
-    SELECT a.client_id, 'logout', jsonb_build_object('sub', e.user_id, 'sid', e.id)
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT $5::text || ':' || e.id || ':' || a.client_id, a.client_id, $6::text, $7::int,
+           jsonb_build_object('sub', e.user_id, 'sid', e.id)
     FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
     WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 )
@@ -114,10 +130,13 @@ SELECT 'session.ended', ended.user_id, jsonb_build_object('session', ended.id, '
 `
 
 type EndUserSessionParams struct {
-	ByID   string
-	ByType string
-	ID     string
-	UserID string
+	ByID             string
+	ByType           string
+	ID               string
+	UserID           string
+	DeliveryID       string
+	DeliveryKind     string
+	DeliveryAttempts int32
 }
 
 // An admin signs a User out of one Session, queuing its logout tokens;
@@ -128,6 +147,9 @@ func (q *Queries) EndUserSession(ctx context.Context, arg EndUserSessionParams) 
 		arg.ByType,
 		arg.ID,
 		arg.UserID,
+		arg.DeliveryID,
+		arg.DeliveryKind,
+		arg.DeliveryAttempts,
 	)
 	if err != nil {
 		return 0, err

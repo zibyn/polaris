@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -248,7 +249,7 @@ func (s *Store) Finish(ctx context.Context, sub, session string, response []byte
 		return Passkey{}, ErrVerifyFail
 	}
 	row, err := s.q.AddPasskey(ctx, sqlc.AddPasskeyParams{
-		UserID: sub, CredentialID: cred.ID, PublicKey: cred.PublicKey,
+		ID: rand.Text(), UserID: sub, CredentialID: cred.ID, PublicKey: cred.PublicKey,
 		SignCount: int64(cred.Authenticator.SignCount), Aaguid: uuidToPG(cred.Authenticator.AAGUID),
 		BackupEligible: cred.Flags.BackupEligible, BackupState: cred.Flags.BackupState,
 		Transports: transportsOf(cred.Transport), Name: defaultName(cred.Authenticator.AAGUID), ByID: sub, ByType: "user",

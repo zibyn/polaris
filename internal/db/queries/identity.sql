@@ -14,23 +14,26 @@ UPDATE settings SET setup_token = NULL, setup_done = true WHERE NOT setup_done;
 -- every creation path (code or password sign-up, Provider, bootstrap) agrees
 -- and the set is whatever the default Roles are at that moment.
 WITH new_user AS (
-    INSERT INTO users (id) VALUES ($1)
+    INSERT INTO users (id, status) VALUES (@id, @status)
     RETURNING id
 )
 INSERT INTO user_roles (user_id, api, role)
 SELECT u.id, r.api, r.key FROM new_user u JOIN roles r ON r.default_role;
 
 -- name: AddIdentifier :exec
-INSERT INTO identifiers (user_id, kind, value) VALUES ($1, $2, $3);
+INSERT INTO identifiers (user_id, kind, value, second_factor) VALUES (@user_id, @kind, @value, @second_factor);
 
 -- name: BindIdentifier :exec
 -- Adds an Identifier to an existing User (logging in binds a verified one),
 -- queuing user.updated.
 WITH put AS (
-    INSERT INTO identifiers (user_id, kind, value) VALUES (@user_id, @kind, @value)
+    INSERT INTO identifiers (user_id, kind, value, second_factor)
+    VALUES (@user_id, @kind, @value, @second_factor)
 )
-INSERT INTO webhook_deliveries (client_id, payload)
-SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', @user_id::text, 'changed', ARRAY[@kind::text])
+INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+SELECT @delivery_id::text || ':' || @user_id::text || ':' || a.client_id, a.client_id,
+       @delivery_kind::text, @delivery_attempts::int,
+       jsonb_build_object('type', 'user.updated', 'sub', @user_id::text, 'changed', ARRAY[@kind::text])
     FROM applications a
     WHERE a.webhook_url IS NOT NULL;
 
@@ -39,13 +42,15 @@ SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', @user_id::
 -- with who did it, without the values, and queues user.updated when the
 -- value changes; the hooks CTE reads the row as it was before.
 WITH put AS (
-    INSERT INTO identifiers (user_id, kind, value)
-    SELECT users.id, @kind, @value FROM users WHERE users.id = @user_id
+    INSERT INTO identifiers (user_id, kind, value, second_factor)
+    SELECT users.id, @kind, @value, @second_factor FROM users WHERE users.id = @user_id
     ON CONFLICT (user_id, kind) DO UPDATE SET value = EXCLUDED.value
     RETURNING identifiers.user_id
 ), hooks AS (
-    INSERT INTO webhook_deliveries (client_id, payload)
-    SELECT a.client_id, jsonb_build_object('type', 'user.updated', 'sub', put.user_id, 'changed', ARRAY[@kind::text])
+    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
+    SELECT @delivery_id::text || ':' || put.user_id || ':' || a.client_id, a.client_id,
+           @delivery_kind::text, @delivery_attempts::int,
+           jsonb_build_object('type', 'user.updated', 'sub', put.user_id, 'changed', ARRAY[@kind::text])
     FROM put JOIN applications a ON a.webhook_url IS NOT NULL
     WHERE NOT EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = put.user_id AND i.kind = @kind AND i.value = @value)
 )
@@ -108,9 +113,8 @@ INSERT INTO consents (user_id, version, client_id) VALUES ($1, $2, $3);
 UPDATE users SET status = 'pending' WHERE id = $1;
 
 -- name: UserPending :one
--- 待激活 comes from users.pending, which defines it once (迁移 00027):
--- pending 且未禁用; 禁用永远优先 (一个禁用的 User 根本登录不了).
-SELECT pending FROM users WHERE id = $1;
+-- 待激活 predicate: pending 且未禁用; 禁用永远优先 (一个禁用的 User 根本登录不了).
+SELECT (status = 'pending' AND disabled_at IS NULL)::boolean FROM users WHERE id = $1;
 
 -- name: ActivateUser :execrows
 -- 强制改密 (ADR 0016): 待激活的 User 写进自己的密码, 随即激活.

@@ -78,3 +78,46 @@ func encode(t *testing.T, p altcha.Payload) string {
 	}
 	return base64.StdEncoding.EncodeToString(js)
 }
+
+// pow_secret is generated in Go, not by a column default (ADR 0030): a fresh
+// instance has none until the service starts, the first start generates one,
+// and every replica reads the same secret back.
+func TestSecretGeneratedByGo(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.Fresh(t)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE settings SET pow_secret = ''"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := pow.New(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := pool.QueryRow(ctx, "SELECT pow_secret FROM settings").Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored == "" {
+		t.Fatal("pow.New left pow_secret empty; it should generate and store one")
+	}
+	again, err := pow.New(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var storedAgain string
+	if err := pool.QueryRow(ctx, "SELECT pow_secret FROM settings").Scan(&storedAgain); err != nil {
+		t.Fatal(err)
+	}
+	if storedAgain != stored {
+		t.Fatalf("second start replaced the secret: %q -> %q", stored, storedAgain)
+	}
+	ch, err := p.Challenge()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Verify(ctx, Solve(t, ch)); err != nil {
+		t.Errorf("a challenge from one replica did not verify on another: %v", err)
+	}
+}

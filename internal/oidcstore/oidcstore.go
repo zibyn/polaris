@@ -4,6 +4,7 @@ package oidcstore
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -70,7 +71,7 @@ func (s *Store) CreateSession(ctx context.Context, idHash []byte, clientID, sub 
 	ip, ua := Device(ctx)
 	idle, maxLife := SessionDefaults(idHash != nil)
 	return s.q.CreateSession(ctx, sqlc.CreateSessionParams{
-		IDHash: idHash, ClientID: clientID, UserID: sub, AuthTime: pgtype.Timestamptz{Time: authTime, Valid: true},
+		ID: rand.Text(), IDHash: idHash, ClientID: clientID, UserID: sub, AuthTime: pgtype.Timestamptz{Time: authTime, Valid: true},
 		Amr: amr, LoginMethod: method, Ip: ip, UserAgent: ua, DefaultIdleSecs: idle, DefaultMaxSecs: maxLife,
 	})
 }
@@ -187,6 +188,11 @@ func CreateApplication(ctx context.Context, pool *pgxpool.Pool, app Application)
 		PostLogoutRedirectUris: append([]string{}, app.PostLogoutRedirectURIs...),
 		DefaultApi:             pgtype.Text{String: app.DefaultAPI, Valid: app.DefaultAPI != ""},
 		BackchannelLogoutUri:   pgtype.Text{String: app.BackchannelLogoutURI, Valid: app.BackchannelLogoutURI != ""},
+		Builtin:                false,
+		RefreshTokens:          true,
+		RequireRole:            false,
+		TokenAuthMethod:        "client_secret_basic",
+		Jwks:                   []byte(`{"keys": []}`),
 	}
 	if app.Secret != "" {
 		params.Type = "confidential"
@@ -244,7 +250,10 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) error {
 			}
 		}
 		if n == 0 {
-			if err := s.q.EndReusedRefreshToken(ctx, hash(g.PreviousRefreshToken)); err != nil {
+			if err := s.q.EndReusedRefreshToken(ctx, sqlc.EndReusedRefreshTokenParams{
+				Hash:       hash(g.PreviousRefreshToken),
+				DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0,
+			}); err != nil {
 				return err
 			}
 			return errReused
@@ -253,7 +262,10 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) error {
 	}
 	if g.RevokedAt != 0 && grace {
 		// Revoking a spent token ends the Session, grace window or not.
-		return s.q.EndReusedRefreshToken(ctx, hash(g.RefreshToken))
+		return s.q.EndReusedRefreshToken(ctx, sqlc.EndReusedRefreshTokenParams{
+			Hash:       hash(g.RefreshToken),
+			DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0,
+		})
 	}
 	session, _ := g.Store[SessionKey].(string)
 	code := g.AuthCode
@@ -268,7 +280,11 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) error {
 		ExpiresAt:        s.grantExpiry(g),
 		SessionID:        pgtype.Text{String: session, Valid: session != ""},
 		Sealed:           sealed,
+		AuthCodeSpent:    false,
 		Revoked:          g.RevokedAt != 0,
+		DeliveryID:       rand.Text(),
+		DeliveryKind:     "logout",
+		DeliveryAttempts: 0,
 	})
 }
 
@@ -325,7 +341,10 @@ func (s *Store) GrantByRefreshToken(ctx context.Context, token string) (*goidc.G
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
-	if err := s.q.EndReusedRefreshToken(ctx, hash(token)); err != nil {
+	if err := s.q.EndReusedRefreshToken(ctx, sqlc.EndReusedRefreshTokenParams{
+		Hash:       hash(token),
+		DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0,
+	}); err != nil {
 		return nil, err
 	}
 	return nil, goidc.ErrNotFound

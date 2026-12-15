@@ -78,7 +78,7 @@ func wantInvalidClient(t *testing.T, what string, resp *http.Response, body stri
 func TestClientCredentialsWithPrivateKeyJWT(t *testing.T) {
 	e := start(t)
 	const trackAPI = "https://track.example"
-	if _, err := e.pool.Exec(context.Background(), `INSERT INTO apis (identifier, name) VALUES ($1, 'Track')`, trackAPI); err != nil {
+	if _, err := e.pool.Exec(context.Background(), `INSERT INTO apis (identifier, name, builtin) VALUES ($1, 'Track', false)`, trackAPI); err != nil {
 		t.Fatal(err)
 	}
 	if err := oidcstore.CreateApplication(context.Background(), e.pool, oidcstore.Application{

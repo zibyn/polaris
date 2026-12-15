@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"sync"
@@ -164,7 +165,7 @@ func TestConcurrentChangesKeepInvariants(t *testing.T) {
 		}
 		disable := func(sub string) func(*sqlc.Queries) error {
 			return func(q *sqlc.Queries) error {
-				_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user"})
+				_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user", DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
 				return err
 			}
 		}
@@ -179,12 +180,12 @@ func TestConcurrentChangesKeepInvariants(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "phone", Value: "+8613800138000"}); err != nil {
+		if err := s.q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "phone", Value: "+8613800138000", SecondFactor: false}); err != nil {
 			t.Fatal(err)
 		}
 		remove := func(kind string) func(*sqlc.Queries) error {
 			return func(q *sqlc.Queries) error {
-				return bound(q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: sub, Kind: kind}))
+				return bound(q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: sub, Kind: kind, DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0}))
 			}
 		}
 		pair(t, ErrLastLoginPath, func(c func(*sqlc.Queries) error) error {
@@ -205,7 +206,7 @@ func TestPasswordIsNoLoginPathWhileOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "username", Value: "alice"}); err != nil {
+	if err := s.q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "username", Value: "alice", SecondFactor: false}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetPassword(ctx, sub, "correct horse"); err != nil {

@@ -144,7 +144,7 @@ func TestUnbindingAppleRevokesItsToken(t *testing.T) {
 	if err := e.providers().Unbind(ctx, sub, "apple", audit.User(sub)); err == nil || len(f.Revoked) != 0 {
 		t.Fatalf("unbound the only way to sign in: %v, revoked %v", err, f.Revoked)
 	}
-	if err := sqlc.New(e.pool).AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "phone", Value: "+8613900139000"}); err != nil {
+	if err := sqlc.New(e.pool).AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "phone", Value: "+8613900139000", SecondFactor: false}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.providers().Unbind(ctx, sub, "apple", audit.User(sub)); err != nil {
@@ -166,7 +166,7 @@ func TestAppleRevokeFailureIsAuditedNotBlocking(t *testing.T) {
 	_, page := e.authorize("")
 	resp, _, _ := e.signInWithApple(f, page)
 	sub := e.idToken(e.code(resp))["sub"].(string)
-	if err := sqlc.New(e.pool).AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "phone", Value: "+8613900139000"}); err != nil {
+	if err := sqlc.New(e.pool).AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "phone", Value: "+8613900139000", SecondFactor: false}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -215,7 +215,7 @@ func TestSignInWithAppleInTheApp(t *testing.T) {
 
 	// Unbinding revokes the latest token, as the Bundle ID it was issued to.
 	ctx := context.Background()
-	if err := sqlc.New(e.pool).AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "phone", Value: "+8613900139000"}); err != nil {
+	if err := sqlc.New(e.pool).AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "phone", Value: "+8613900139000", SecondFactor: false}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.providers().Unbind(ctx, sub, "apple", audit.User(sub)); err != nil {

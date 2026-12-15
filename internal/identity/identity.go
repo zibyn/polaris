@@ -26,6 +26,12 @@ import (
 // ManagementAPI is the built-in API whose Roles make a User an admin.
 const ManagementAPI = "urn:polaris:management-api"
 
+// User statuses (ADR 0016). 待激活 is pending and not disabled; disabled wins.
+const (
+	StatusActive  = "active"
+	StatusPending = "pending"
+)
+
 // ConsoleClientID is the built-in Application the admin console signs in as.
 const ConsoleClientID = "polaris-console"
 
@@ -140,10 +146,10 @@ func (s *Store) Bootstrap(ctx context.Context, token, username, password string)
 		return "", ErrSetupClosed
 	}
 	sub := rand.Text()
-	if err := q.CreateUser(ctx, sub); err != nil {
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: sub, Status: StatusActive}); err != nil {
 		return "", err
 	}
-	if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "username", Value: username}); err != nil {
+	if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: "username", Value: username, SecondFactor: false}); err != nil {
 		return "", err
 	}
 	if err := q.SetPassword(ctx, sqlc.SetPasswordParams{UserID: sub, Hash: hash}); err != nil {
@@ -303,10 +309,10 @@ func (s *Store) SignIn(ctx context.Context, kind, value string) (string, error) 
 	sub := rand.Text()
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := q.CreateUser(ctx, sub); err != nil {
+		if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: sub, Status: StatusActive}); err != nil {
 			return err
 		}
-		return q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value})
+		return q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value, SecondFactor: false})
 	})
 	if isUniqueViolation(err) { // signed up a moment ago by a concurrent request
 		return s.SignIn(ctx, kind, value)
@@ -317,7 +323,10 @@ func (s *Store) SignIn(ctx context.Context, kind, value string) (string, error) 
 // AddIdentifier binds a verified phone number or email to sub; never one
 // another User holds (ADR 0003). Applications hear of it by webhook.
 func (s *Store) AddIdentifier(ctx context.Context, sub, kind, value string) error {
-	err := s.q.BindIdentifier(ctx, sqlc.BindIdentifierParams{UserID: sub, Kind: kind, Value: value})
+	err := s.q.BindIdentifier(ctx, sqlc.BindIdentifierParams{
+		UserID: sub, Kind: kind, Value: value, SecondFactor: false,
+		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+	})
 	if isUniqueViolation(err) {
 		return ErrIdentifierTaken
 	}
@@ -405,10 +414,10 @@ func (s *Store) create(ctx context.Context, kind, value string, pending bool, wr
 	sub := rand.Text()
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := q.CreateUser(ctx, sub); err != nil {
+		if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: sub, Status: StatusActive}); err != nil {
 			return err
 		}
-		if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value}); err != nil {
+		if err := q.AddIdentifier(ctx, sqlc.AddIdentifierParams{UserID: sub, Kind: kind, Value: value, SecondFactor: false}); err != nil {
 			if isUniqueViolation(err) {
 				return ErrIdentifierTaken
 			}
