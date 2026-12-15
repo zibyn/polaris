@@ -10,6 +10,36 @@ import (
 	"github.com/zibyn/polaris/internal/twofactor"
 )
 
+// A pending login keeps one Step, serialized as a string; the old booleans
+// are gone and are not written beside it.
+func TestPendingStoresOneStep(t *testing.T) {
+	for _, c := range []struct {
+		what step
+		want string
+	}{
+		{stepTwoFactor, "two_factor"},
+		{stepSetPassword, "password"},
+	} {
+		p := newPending("u1", time.Unix(100, 0), []string{"pwd"}, "password", c.what)
+		b, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["step"] != c.want {
+			t.Errorf("%v: step field = %v, want %q (json %s)", c.what, got["step"], c.want, b)
+		}
+		for _, old := range []string{"totp", "password"} {
+			if _, ok := got[old]; ok {
+				t.Errorf("%v: legacy field %q still stored (json %s)", c.what, old, b)
+			}
+		}
+	}
+}
+
 // The hosted page's pending login survives the AuthnSession store's trip
 // through JSON, failures included.
 func TestPendingOfRoundTrip(t *testing.T) {
@@ -27,7 +57,7 @@ func TestPendingOfRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := pendingOf(as)
-	if got == nil || got.Sub != "u1" || got.Session != "s1" || !got.TwoFactor || got.Password || got.Failures != 1 ||
+	if got == nil || got.Sub != "u1" || got.Session != "s1" || got.Step != stepTwoFactor || got.Failures != 1 ||
 		!got.authTime().Equal(time.Unix(100, 0)) || !slices.Equal(got.AMR, []string{"pwd"}) || got.Method != "password" {
 		t.Fatalf("pendingOf = %+v", got)
 	}

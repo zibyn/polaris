@@ -95,8 +95,13 @@ func AMRPasskey(amr []string, synced bool) []string {
 func AMRFirstPassword() []string { return []string{AMRPassword} }
 
 // AMRFirstCode is the amr of a first-factor login by a code to an Identifier
-// of kind: ["sms"] or ["otp"].
-func AMRFirstCode(kind string) []string { return []string{CodeFactor(kind).AMR()} }
+// of kind: ["sms"] or ["otp"], nil for a kind no code goes to.
+func AMRFirstCode(kind string) []string {
+	if f := CodeFactor(kind); f != "" {
+		return []string{f.AMR()}
+	}
+	return nil
+}
 
 // CountWrong counts one wrong second-step code toward a login's failures and
 // reports whether that was the last of SecondStepTries.
@@ -146,27 +151,24 @@ const (
 // CodeFactor is the factor a code to an Identifier of kind (phone or email)
 // is, or "" for another kind.
 func CodeFactor(kind string) Factor {
-	for f, c := range codeFactors {
-		if c.kind == kind {
-			return f
-		}
+	if c, ok := identity.CodeKindOf(kind); ok {
+		return Factor(c.Factor)
 	}
 	return ""
 }
 
-// codeFactors pairs each code factor with the kind of Identifier it sends to
-// and the amr a code to it proves (RFC 8176).
-var codeFactors = map[Factor]struct{ kind, amr string }{
-	FactorSMS:   {"phone", "sms"},
-	FactorEmail: {"email", "otp"},
-}
-
 // Kind is the kind of Identifier a code factor sends to, or "".
-func (f Factor) Kind() string { return codeFactors[f].kind }
+func (f Factor) Kind() string {
+	c, _ := identity.CodeKindOfFactor(string(f))
+	return c.Kind
+}
 
 // AMR is how a code by a code factor proves the User: "sms" by the phone
 // number, "otp" by the email; "" for another factor.
-func (f Factor) AMR() string { return codeFactors[f].amr }
+func (f Factor) AMR() string {
+	c, _ := identity.CodeKindOfFactor(string(f))
+	return c.AMR
+}
 
 // Factors is what a User has to pass 两步验证 with besides a 恢复码: the one
 // place that weighs them (ADR 0037, 0038), mapped from SecondFactorsOf.

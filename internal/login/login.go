@@ -421,21 +421,24 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 	}
 
 	op := r.PostFormValue("op")
-	awaitingTwoFactor := pl != nil && pl.TwoFactor
-	awaitingPassword := pl != nil && pl.Password
-	switch {
-	case awaitingPassword && op != "set-password" && op != "delete-pending":
+	pendingStep := pl.step()
+	switch pendingStep {
+	case stepSetPassword:
 		// 待激活: nothing else before the User sets their own password —
 		// except 注销, which is open to them too.
-		return s.render(w, r, as, c, loginPage{})
-	case awaitingTwoFactor && !slices.Contains([]string{"totp", "passkey", "send-2fa", "code-2fa"}, op):
-		return s.render(w, r, as, c, loginPage{}) // nothing else before 两步验证
+		if op != "set-password" && op != "delete-pending" {
+			return s.render(w, r, as, c, loginPage{})
+		}
+	case stepTwoFactor:
+		if !slices.Contains([]string{"totp", "passkey", "send-2fa", "code-2fa"}, op) {
+			return s.render(w, r, as, c, loginPage{}) // nothing else before 两步验证
+		}
 	}
 	switch op {
 	case "delete-pending":
 		// 注销 while 待激活: the User has no token to delete an account
 		// with, so they do it from the login they are stuck in (ADR 0016).
-		if !awaitingPassword {
+		if pendingStep != stepSetPassword {
 			break
 		}
 		if err := s.deletePending(ctx, pending); err != nil {
@@ -446,7 +449,7 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 		return goidc.StatusPending, nil
 
 	case "set-password":
-		if !awaitingPassword {
+		if pendingStep != stepSetPassword {
 			break
 		}
 		// The password path of its own (ADR 0016): the account center's
@@ -461,7 +464,7 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 
 	case "send-2fa":
 		// A code for 两步验证 goes only when the User asks for it (ADR 0038).
-		if !awaitingTwoFactor {
+		if pendingStep != stepTwoFactor {
 			break
 		}
 		f := twofactor.Factor(r.PostFormValue("factor"))
@@ -471,7 +474,7 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 		return s.render(w, r, as, c, loginPage{CodeFactor: string(f)})
 
 	case "totp", "code-2fa":
-		if !awaitingTwoFactor {
+		if pendingStep != stepTwoFactor {
 			break
 		}
 		recoveryCode := r.PostFormValue("recovery_code")
@@ -617,7 +620,7 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 
 	case "passkey":
 		challenge, _ := as.Store[storePasskeyChallenge].(string)
-		if awaitingTwoFactor {
+		if pendingStep == stepTwoFactor {
 			// 两步验证 with a Passkey of the User's own: no try of the login's
 			// nor of 2fa:<sub> spent on a failure (ADR 0037).
 			amr, err := s.secondFactor.VerifyPasskey(ctx, pending, pl.AMR, challenge, []byte(r.PostFormValue("passkey")))

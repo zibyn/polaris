@@ -327,116 +327,118 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 		return answer{}, &challengeError{status: http.StatusBadRequest, Code: code, Description: bad.Error(), AuthSession: token}
 	}
 
-	switch {
-	case st.Pending != nil && st.Pending.Password:
-		// 强制改密: the one step a 待激活 User may take, and the only one
-		// open. It writes the password down a path of its own rather than
-		// the account center's, which demands a recent reauthentication and
-		// so is closed to a User with 两步验证 on (ADR 0016).
-		p := st.Pending
-		// 注销 is the other thing open to them. They have no token to delete
-		// an account with — no token of any kind — so the sign-in they are
-		// stuck in is where they do it, with delete=true.
-		if r.PostFormValue("delete") != "" {
-			if err := s.deletePending(ctx, p.Sub); err != nil {
-				return answer{}, err
-			}
-			// The auth_session goes with the account it belonged to, as a
-			// refused assertion's does: nothing is left to continue (ADR 0016).
-			if token != "" {
-				if _, err := s.q.DeleteChallengeSession(ctx, hash(token)); err != nil {
+	if p := st.Pending; p != nil {
+		switch p.Step {
+		case stepSetPassword:
+			// 强制改密: the one step a 待激活 User may take, and the only one
+			// open. It writes the password down a path of its own rather than
+			// the account center's, which demands a recent reauthentication and
+			// so is closed to a User with 两步验证 on (ADR 0016).
+			// 注销 is the other thing open to them. They have no token to delete
+			// an account with — no token of any kind — so the sign-in they are
+			// stuck in is where they do it, with delete=true.
+			if r.PostFormValue("delete") != "" {
+				if err := s.deletePending(ctx, p.Sub); err != nil {
 					return answer{}, err
 				}
-			}
-			return answer{}, &challengeError{status: http.StatusBadRequest, Code: string(goidc.ErrorCodeAccessDenied), Description: "账号已注销,请重新登录"}
-		}
-		if secret := r.PostFormValue("password"); secret == "" {
-			return mistake(identity.Invalid("请先设置自己的密码"))
-		} else if err := s.ids.SetPasswordIfPending(ctx, p.Sub, secret); err != nil {
-			// The account is no longer 待激活: it was activated, or deleted
-			// meanwhile. Nothing was written; the App starts over as a new
-			// User rather than reading a message about a state it cannot fix.
-			if errors.Is(err, identity.ErrNotPending) {
-				return answer{}, &challengeError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "the account is not 待激活 any more: start over"}
-			}
-			return mistake(err)
-		}
-		return signedIn(p.Sub, p.authTime(), p.AMR, p.Method)
-
-	case st.Pending != nil && st.Pending.TwoFactor: // nothing else before 两步验证
-		p := st.Pending
-		// A Passkey of the User's own, as for a sign-in: begin, then the
-		// assertion. A refused one spends the challenge, not the
-		// auth_session, and counts against nothing (ADR 0037).
-		switch key := r.PostFormValue("passkey"); {
-		case key == "begin":
-			options, challenge, err := s.secondFactor.BeginPasskey(ctx, p.Sub)
-			if err != nil {
-				return mistake(err)
-			}
-			st.PasskeyChallenge = challenge
-			if err := save(); err != nil {
-				return answer{}, err
-			}
-			return answer{token: token, options: options}, nil
-		case key != "":
-			challenge := st.PasskeyChallenge
-			if challenge == "" {
-				return mistake(identity.Invalid("no Passkey was begun in this auth_session"))
-			}
-			st.PasskeyChallenge = ""
-			amr, err := s.secondFactor.VerifyPasskey(ctx, p.Sub, p.AMR, challenge, []byte(key))
-			if err != nil {
-				var bad identity.Invalid
-				if errors.As(err, &bad) {
-					if err := save(); err != nil {
+				// The auth_session goes with the account it belonged to, as a
+				// refused assertion's does: nothing is left to continue (ADR 0016).
+				if token != "" {
+					if _, err := s.q.DeleteChallengeSession(ctx, hash(token)); err != nil {
 						return answer{}, err
 					}
 				}
+				return answer{}, &challengeError{status: http.StatusBadRequest, Code: string(goidc.ErrorCodeAccessDenied), Description: "账号已注销,请重新登录"}
+			}
+			if secret := r.PostFormValue("password"); secret == "" {
+				return mistake(identity.Invalid("请先设置自己的密码"))
+			} else if err := s.ids.SetPasswordIfPending(ctx, p.Sub, secret); err != nil {
+				// The account is no longer 待激活: it was activated, or deleted
+				// meanwhile. Nothing was written; the App starts over as a new
+				// User rather than reading a message about a state it cannot fix.
+				if errors.Is(err, identity.ErrNotPending) {
+					return answer{}, &challengeError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "the account is not 待激活 any more: start over"}
+				}
 				return mistake(err)
 			}
-			return signedIn(p.Sub, p.authTime(), amr, p.Method)
-		}
-		// A code by SMS or email goes only when asked (ADR 0038).
-		if f := twofactor.Factor(r.PostFormValue("two_factor")); f != "" {
-			if err := s.secondFactor.SendCode(ctx, p.Sub, p.AMR, f, identity.ClientIP(r), errNotOffered); err != nil {
-				return mistake(err)
-			}
-			st.SecondFactor = f
-			return next(nextCode, "code sent: enter it")
-		}
-		totp, recoveryCode, code := r.PostFormValue("totp"), r.PostFormValue("recovery_code"), r.PostFormValue("code")
-		attempt := identity.AttemptFrom(r, c.ID)
-		var amr []string
-		var err error
-		switch f := st.SecondFactor; {
-		case totp != "" || recoveryCode != "":
-			amr, err = s.secondFactor.VerifyTOTP(ctx, attempt, p.Sub, p.AMR, totp, recoveryCode)
-		case code == "":
-			return mistake(identity.Invalid("两步验证 is on: send totp or recovery_code"))
-		case f == "":
-			return mistake(identity.Invalid("no code was sent in this auth_session: send two_factor first"))
-		default:
-			amr, err = s.secondFactor.VerifyCode(ctx, attempt, p.Sub, p.AMR, f, code, errNotOffered)
-		}
-		switch {
-		case err == nil:
-			return signedIn(p.Sub, p.authTime(), amr, p.Method)
-		case errors.Is(err, twofactor.ErrOff): // turned off meanwhile: nothing to enter
 			return signedIn(p.Sub, p.authTime(), p.AMR, p.Method)
-		case twofactor.Wrong(err):
-			if p.missed() {
-				if _, err := s.q.DeleteChallengeSession(ctx, hash(token)); err != nil {
+
+		case stepTwoFactor: // nothing else before 两步验证
+			// A Passkey of the User's own, as for a sign-in: begin, then the
+			// assertion. A refused one spends the challenge, not the
+			// auth_session, and counts against nothing (ADR 0037).
+			switch key := r.PostFormValue("passkey"); {
+			case key == "begin":
+				options, challenge, err := s.secondFactor.BeginPasskey(ctx, p.Sub)
+				if err != nil {
+					return mistake(err)
+				}
+				st.PasskeyChallenge = challenge
+				if err := save(); err != nil {
 					return answer{}, err
 				}
-				return answer{}, &challengeError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "too many wrong codes: sign in again"}
+				return answer{token: token, options: options}, nil
+			case key != "":
+				challenge := st.PasskeyChallenge
+				if challenge == "" {
+					return mistake(identity.Invalid("no Passkey was begun in this auth_session"))
+				}
+				st.PasskeyChallenge = ""
+				amr, err := s.secondFactor.VerifyPasskey(ctx, p.Sub, p.AMR, challenge, []byte(key))
+				if err != nil {
+					var bad identity.Invalid
+					if errors.As(err, &bad) {
+						if err := save(); err != nil {
+							return answer{}, err
+						}
+					}
+					return mistake(err)
+				}
+				return signedIn(p.Sub, p.authTime(), amr, p.Method)
 			}
-			if err := save(); err != nil {
-				return answer{}, err
+			// A code by SMS or email goes only when asked (ADR 0038).
+			if f := twofactor.Factor(r.PostFormValue("two_factor")); f != "" {
+				if err := s.secondFactor.SendCode(ctx, p.Sub, p.AMR, f, identity.ClientIP(r), errNotOffered); err != nil {
+					return mistake(err)
+				}
+				st.SecondFactor = f
+				return next(nextCode, "code sent: enter it")
 			}
+			totp, recoveryCode, code := r.PostFormValue("totp"), r.PostFormValue("recovery_code"), r.PostFormValue("code")
+			attempt := identity.AttemptFrom(r, c.ID)
+			var amr []string
+			var err error
+			switch f := st.SecondFactor; {
+			case totp != "" || recoveryCode != "":
+				amr, err = s.secondFactor.VerifyTOTP(ctx, attempt, p.Sub, p.AMR, totp, recoveryCode)
+			case code == "":
+				return mistake(identity.Invalid("两步验证 is on: send totp or recovery_code"))
+			case f == "":
+				return mistake(identity.Invalid("no code was sent in this auth_session: send two_factor first"))
+			default:
+				amr, err = s.secondFactor.VerifyCode(ctx, attempt, p.Sub, p.AMR, f, code, errNotOffered)
+			}
+			switch {
+			case err == nil:
+				return signedIn(p.Sub, p.authTime(), amr, p.Method)
+			case errors.Is(err, twofactor.ErrOff): // turned off meanwhile: nothing to enter
+				return signedIn(p.Sub, p.authTime(), p.AMR, p.Method)
+			case twofactor.Wrong(err):
+				if p.missed() {
+					if _, err := s.q.DeleteChallengeSession(ctx, hash(token)); err != nil {
+						return answer{}, err
+					}
+					return answer{}, &challengeError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "too many wrong codes: sign in again"}
+				}
+				if err := save(); err != nil {
+					return answer{}, err
+				}
+			}
+			return mistake(err)
 		}
-		return mistake(err)
+	}
 
+	switch {
 	case r.PostFormValue("passkey") == "begin":
 		if st.Pending != nil {
 			return answer{}, invalid("a phone number must be bound")

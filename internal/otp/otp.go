@@ -43,9 +43,6 @@ const (
 	auditDailyCap = "send.daily_cap_reached"
 )
 
-// channelKind names a Channel by what it is, for metrics labels.
-var channelKind = map[string]string{"phone": "sms", "email": "email"}
-
 type Service struct {
 	pool     *pgxpool.Pool
 	channels *channel.Store
@@ -75,7 +72,8 @@ func (s *Service) Send(ctx context.Context, kind, value, ip string) error {
 	}
 	if err := ch.Send(ctx, value, code); err != nil {
 		slog.Error("send code", "kind", kind, "err", err)
-		metrics.CodeSendFailures.WithLabelValues(channelKind[kind]).Inc()
+		c, _ := identity.CodeKindOf(kind)
+		metrics.CodeSendFailures.WithLabelValues(c.Channel).Inc()
 		return ErrSendFailed
 	}
 	return nil

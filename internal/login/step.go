@@ -10,15 +10,16 @@ import (
 )
 
 // step is what still stands between a User past the first factor and a
-// Session, in the order every login runs it (ADR 0016).
-type step int
+// Session, in the order every login runs it (ADR 0016); it serializes as a
+// string.
+type step string
 
 const (
-	stepDone step = iota
-	stepSetPassword
-	stepTwoFactor
-	stepPhone
-	stepConsent
+	stepDone        step = ""
+	stepSetPassword step = "password"
+	stepTwoFactor   step = "two_factor"
+	stepPhone       step = "phone"
+	stepConsent     step = "consent"
 )
 
 // nextStep reports what sub still has to do to get a Session: 待激活 first,
@@ -70,17 +71,22 @@ type pendingLogin struct {
 	Method   string   `json:"method,omitempty"` // the login method (ADR 0027)
 	// Session: the browser Session the User already had (hosted page only).
 	Session string `json:"session,omitempty"`
-	// TwoFactor: waiting for 两步验证 (a TOTP code, a 恢复码 or a Passkey),
-	// with Failures mistakes so far. Kept as "totp" in sessions already stored.
-	TwoFactor bool `json:"totp,omitempty"`
-	Failures  int  `json:"failures,omitempty"`
-	// Password: 待激活, waiting for the User to replace the initial password
-	// an admin set. Nothing else happens until they do (ADR 0016).
-	Password bool `json:"password,omitempty"`
+	// Step: the one step still to take. Failures: wrong second-step codes
+	// so far.
+	Step     step `json:"step,omitempty"`
+	Failures int  `json:"failures,omitempty"`
 }
 
 func newPending(sub string, authTime time.Time, amr []string, method string, what step) *pendingLogin {
-	return &pendingLogin{Sub: sub, AuthTime: authTime.Unix(), AMR: amr, Method: method, TwoFactor: what == stepTwoFactor, Password: what == stepSetPassword}
+	return &pendingLogin{Sub: sub, AuthTime: authTime.Unix(), AMR: amr, Method: method, Step: what}
+}
+
+// step is the pending login's step; a nil pending login has none left.
+func (p *pendingLogin) step() step {
+	if p == nil {
+		return stepDone
+	}
+	return p.Step
 }
 
 func (p *pendingLogin) authTime() time.Time { return time.Unix(p.AuthTime, 0) }

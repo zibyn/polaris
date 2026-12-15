@@ -36,6 +36,57 @@ func code(t *testing.T, secret string, at time.Time) string {
 	return fmt.Sprintf("%06d", (binary.BigEndian.Uint32(sum[sum[19]&0xf:])&0x7fffffff)%1_000_000)
 }
 
+// The Identifier kind ↔ login method ↔ code factor ↔ amr mapping is one
+// table: each known kind agrees across identity and twofactor, and an
+// unknown kind has no method, factor or amr anywhere.
+func TestCodeKindMapping(t *testing.T) {
+	for _, c := range []struct {
+		kind   string
+		method string
+		factor twofactor.Factor
+		amr    string
+	}{
+		{"phone", identity.MethodSMS, twofactor.FactorSMS, "sms"},
+		{"email", identity.MethodEmail, twofactor.FactorEmail, "otp"},
+	} {
+		if got := identity.CodeMethod(c.kind); got != c.method {
+			t.Errorf("CodeMethod(%q) = %q, want %q", c.kind, got, c.method)
+		}
+		if got := twofactor.CodeFactor(c.kind); got != c.factor {
+			t.Errorf("CodeFactor(%q) = %q, want %q", c.kind, got, c.factor)
+		}
+		if got := c.factor.Kind(); got != c.kind {
+			t.Errorf("%s.Kind() = %q, want %q", c.factor, got, c.kind)
+		}
+		if got := c.factor.AMR(); got != c.amr {
+			t.Errorf("%s.AMR() = %q, want %q", c.factor, got, c.amr)
+		}
+		if got := twofactor.AMRFirstCode(c.kind); !slices.Equal(got, []string{c.amr}) {
+			t.Errorf("AMRFirstCode(%q) = %v, want [%s]", c.kind, got, c.amr)
+		}
+	}
+	// An unknown kind is in no mapping: no default to SMS, no empty entry.
+	for _, kind := range []string{"username", "phonee", ""} {
+		if got := identity.CodeMethod(kind); got != "" {
+			t.Errorf("CodeMethod(%q) = %q, want empty", kind, got)
+		}
+		if got := twofactor.CodeFactor(kind); got != "" {
+			t.Errorf("CodeFactor(%q) = %q, want empty", kind, got)
+		}
+		if got := twofactor.AMRFirstCode(kind); len(got) != 0 {
+			t.Errorf("AMRFirstCode(%q) = %v, want none", kind, got)
+		}
+	}
+	for _, f := range []twofactor.Factor{"unknown", ""} {
+		if got := f.Kind(); got != "" {
+			t.Errorf("%q.Kind() = %q, want empty", f, got)
+		}
+		if got := f.AMR(); got != "" {
+			t.Errorf("%q.AMR() = %q, want empty", f, got)
+		}
+	}
+}
+
 // The checks signing in and reauthenticating rely on: a TOTP code within a
 // step of now works once, never an earlier one after it; a recovery code
 // works once, typed any which way.
