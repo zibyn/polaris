@@ -23,7 +23,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
-	"github.com/zibyn/polaris/internal/channel"
+	"github.com/zibyn/polaris/internal/pluginconfig"
 	"github.com/zibyn/polaris/internal/provider"
 )
 
@@ -32,10 +32,10 @@ func init() {
 		Key:  "oidc",
 		Name: "通用 OIDC",
 		Fields: []provider.ConfigField{
-			{Field: channel.Field{Key: "issuer", Label: "Issuer", Type: "url",
+			{Field: pluginconfig.Field{Key: "issuer", Label: "Issuer", Type: "url",
 				Help: "须提供 /.well-known/openid-configuration"}, Immutable: true},
-			{Field: channel.Field{Key: "client_id", Label: "Client ID", Type: "text"}},
-			{Field: channel.Field{Key: "client_secret", Label: "Client secret", Type: "text", Secret: true}},
+			{Field: pluginconfig.Field{Key: "client_id", Label: "Client ID", Type: "text"}},
+			{Field: pluginconfig.Field{Key: "client_secret", Label: "Client secret", Type: "text", Secret: true}},
 		},
 		Issuer: func(c map[string]string) (string, error) { return c["issuer"], nil },
 	}))

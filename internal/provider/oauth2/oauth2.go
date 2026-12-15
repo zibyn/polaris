@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zibyn/polaris/internal/channel"
+	"github.com/zibyn/polaris/internal/pluginconfig"
 	"github.com/zibyn/polaris/internal/provider"
 )
 
@@ -28,16 +28,16 @@ func init() {
 		Key:  "oauth2",
 		Name: "通用 OAuth2",
 		Fields: []provider.ConfigField{
-			{Field: channel.Field{Key: "authorization_endpoint", Label: "Authorization endpoint", Type: "url"}},
-			{Field: channel.Field{Key: "token_endpoint", Label: "Token endpoint", Type: "url"}},
-			{Field: channel.Field{Key: "userinfo_endpoint", Label: "Userinfo endpoint", Type: "url"}},
-			{Field: channel.Field{Key: "scope", Label: "Scope", Type: "text", Optional: true,
+			{Field: pluginconfig.Field{Key: "authorization_endpoint", Label: "Authorization endpoint", Type: "url"}},
+			{Field: pluginconfig.Field{Key: "token_endpoint", Label: "Token endpoint", Type: "url"}},
+			{Field: pluginconfig.Field{Key: "userinfo_endpoint", Label: "Userinfo endpoint", Type: "url"}},
+			{Field: pluginconfig.Field{Key: "scope", Label: "Scope", Type: "text", Optional: true,
 				Help: "多个以空格分隔"}},
-			{Field: channel.Field{Key: "client_id", Label: "Client ID", Type: "text"}},
-			{Field: channel.Field{Key: "client_secret", Label: "Client secret", Type: "text", Secret: true}},
+			{Field: pluginconfig.Field{Key: "client_id", Label: "Client ID", Type: "text"}},
+			{Field: pluginconfig.Field{Key: "client_secret", Label: "Client secret", Type: "text", Secret: true}},
 			// The anchor: which External Identity a login is, so a field the
 			// upstream may change must not be it.
-			{Field: channel.Field{Key: "user_id_field", Label: "用户 ID 字段", Type: "text",
+			{Field: pluginconfig.Field{Key: "user_id_field", Label: "用户 ID 字段", Type: "text",
 				Help: "userinfo 中表示用户 ID 的顶层字段，须选用不会变化的字段，如 GitHub 的 id 而非 login"},
 				Immutable: true},
 		},

@@ -11,13 +11,14 @@ import (
 	"slices"
 	"time"
 
-	"github.com/zibyn/polaris/internal/channel"
+	"github.com/zibyn/polaris/internal/pluginconfig"
 )
 
 // Redirect is a Provider the browser signs in at: the hosted login page sends
 // it to AuthURL, and the Provider sends it back to the callback URL. Asks for
 // the scope its type needs (openid, or the admin's for OAuth2), plus what
-// its type reads into Identity's email, phone and 用户资料.
+// its type reads into Identity's email, phone and 用户资料. The Store caches
+// an instance per Provider ID and config version; see Type.New.
 type Redirect interface {
 	// AuthURL is where to send the browser, with state, nonce and the PKCE
 	// challenge of verifier.
@@ -74,9 +75,10 @@ type Identity struct {
 	Email, Phone, Name, Picture string
 }
 
-// ConfigField is one setting a Provider type needs, shaped like a Channel's.
+// ConfigField is one setting a Provider type needs; it shares a Channel's
+// Field definition, plus whether it is fixed after creation.
 type ConfigField struct {
-	channel.Field
+	pluginconfig.Field
 	Immutable bool `json:"immutable" doc:"Set when the Provider is added, never changed: it anchors the External Identities"`
 }
 
@@ -85,7 +87,11 @@ type Type struct {
 	Name   string        `json:"name"`
 	Fields []ConfigField `json:"fields"`
 	// New builds a Provider from settings that passed the Fields checks,
-	// without network calls. Its errors are shown to the admin.
+	// without network calls. Its errors are shown to the admin. The Store
+	// keeps one instance per Provider ID and config version and drops it on
+	// Create/Update/Delete/Enable/Disable, so an instance may hold state
+	// across requests (token caches, backoff) and must be safe for concurrent
+	// use.
 	New func(config map[string]string) (Redirect, error) `json:"-"`
 	// Button is the type's own button on the login page; nil keeps the
 	// plain 「使用 {Name} 登录」.

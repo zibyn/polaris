@@ -6,6 +6,8 @@ package channel
 import (
 	"context"
 	"slices"
+
+	"github.com/zibyn/polaris/internal/pluginconfig"
 )
 
 // Channel carries what Polaris has already made: a verification code, or
@@ -20,16 +22,8 @@ type Channel interface {
 	SendLink(ctx context.Context, to, link string) error
 }
 
-// Field is one setting a plugin needs. The console renders a form from them.
-type Field struct {
-	Key   string `json:"key"`
-	Label string `json:"label"`
-	// An HTML input type, so the browser checks the value too.
-	Type     string `json:"type" enum:"text,number,url"`
-	Secret   bool   `json:"secret" doc:"Sealed with the master key and never read back"`
-	Optional bool   `json:"optional"`
-	Help     string `json:"help,omitempty"`
-}
+// Field is one setting a plugin needs; Channels share Provider's definition.
+type Field = pluginconfig.Field
 
 type Plugin struct {
 	Key    string   `json:"key"`

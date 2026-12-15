@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/zibyn/polaris/internal/audit"
-	"github.com/zibyn/polaris/internal/channel"
+	"github.com/zibyn/polaris/internal/pluginconfig"
 	"github.com/zibyn/polaris/internal/provider"
 	_ "github.com/zibyn/polaris/internal/provider/oauth2"
 	"github.com/zibyn/polaris/internal/provider/oauth2/oauth2test"
@@ -154,7 +154,7 @@ func (r revoking) Unlink(_ context.Context, token string) error {
 
 func init() {
 	provider.Register(provider.Type{Key: "revoking", Name: "Revoking",
-		Fields: []provider.ConfigField{{Field: channel.Field{Key: "fail", Label: "Fail", Type: "text", Optional: true}}},
+		Fields: []provider.ConfigField{{Field: pluginconfig.Field{Key: "fail", Label: "Fail", Type: "text", Optional: true}}},
 		New:    func(c map[string]string) (provider.Redirect, error) { return revoking{c["fail"]}, nil }})
 }
 

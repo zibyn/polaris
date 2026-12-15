@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/zibyn/polaris/internal/channel"
+	"github.com/zibyn/polaris/internal/pluginconfig"
 	"github.com/zibyn/polaris/internal/provider"
 	"github.com/zibyn/polaris/internal/provider/oidc"
 )
@@ -36,10 +36,10 @@ func init() {
 		Fields: []provider.ConfigField{
 			// Which tenants may sign in, and so which tenant their
 			// External Identities belong to: never changed after adding.
-			{Field: channel.Field{Key: "tenant", Label: "租户", Type: "text",
+			{Field: pluginconfig.Field{Key: "tenant", Label: "租户", Type: "text",
 				Help: "common、organizations 或租户 GUID"}, Immutable: true},
-			{Field: channel.Field{Key: "client_id", Label: "Client ID", Type: "text"}},
-			{Field: channel.Field{Key: "client_secret", Label: "Client secret", Type: "text", Secret: true}},
+			{Field: pluginconfig.Field{Key: "client_id", Label: "Client ID", Type: "text"}},
+			{Field: pluginconfig.Field{Key: "client_secret", Label: "Client secret", Type: "text", Secret: true}},
 		},
 		Issuer: func(c map[string]string) (string, error) {
 			t := c["tenant"]

@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zibyn/polaris/internal/channel"
+	"github.com/zibyn/polaris/internal/pluginconfig"
 	"github.com/zibyn/polaris/internal/provider"
 )
 
@@ -57,9 +57,9 @@ func register(key, name string, button *provider.LoginButton, e *Endpoints) {
 	provider.Register(provider.Type{
 		Key: key, Name: name, Button: button,
 		Fields: []provider.ConfigField{
-			{Field: channel.Field{Key: "client_id", Label: "App ID", Type: "text",
+			{Field: pluginconfig.Field{Key: "client_id", Label: "App ID", Type: "text",
 				Help: "企业自建应用的 App ID。仅本租户且在应用可用范围内的成员可登录，否则报错 20010。应用需开通 contact:user.employee:readonly(企业邮箱)与 contact:user.phone:readonly(手机号)两个权限，否则报错 20027"}},
-			{Field: channel.Field{Key: "client_secret", Label: "App Secret", Type: "text", Secret: true}},
+			{Field: pluginconfig.Field{Key: "client_secret", Label: "App Secret", Type: "text", Secret: true}},
 		},
 		New: func(c map[string]string) (provider.Redirect, error) {
 			return &upstream{name: name, endpoints: *e, clientID: c["client_id"], secret: c["client_secret"]}, nil

@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,7 +16,7 @@ import (
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
-	"github.com/zibyn/polaris/internal/urlcheck"
+	"github.com/zibyn/polaris/internal/pluginconfig"
 )
 
 // ErrNotConfigured: no Channel is enabled for that Identifier kind.
@@ -37,11 +35,10 @@ func NewStore(pool *pgxpool.Pool, keyring *crypt.Keyring) *Store {
 // Settings are a kind's Channel as an admin may read them: secret fields
 // show only when they were last set.
 type Settings struct {
-	Kind      string               `json:"kind" enum:"phone,email"`
-	Plugin    string               `json:"plugin"`
-	Config    map[string]string    `json:"config" doc:"Fields that are not secret"`
-	Secrets   map[string]time.Time `json:"secrets" doc:"When each secret field was last set"`
-	UpdatedAt time.Time            `json:"updatedAt"`
+	Kind   string `json:"kind" enum:"phone,email"`
+	Plugin string `json:"plugin"`
+	pluginconfig.Settings
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 func (s *Store) List(ctx context.Context) ([]Settings, error) {
@@ -52,10 +49,7 @@ func (s *Store) List(ctx context.Context) ([]Settings, error) {
 	out := []Settings{}
 	for _, r := range rows {
 		c := Settings{Kind: r.Kind, Plugin: r.Plugin, UpdatedAt: r.UpdatedAt.Time}
-		if err := json.Unmarshal(r.Config, &c.Config); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(r.Secrets, &c.Secrets); err != nil {
+		if err := c.Load(r.Config, r.Secrets); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -93,33 +87,11 @@ func (s *Store) Put(ctx context.Context, kind, plugin string, config map[string]
 			return err
 		}
 
-		plain, full, fresh := map[string]string{}, map[string]string{}, map[string]string{}
-		for _, f := range p.Fields {
-			v := strings.TrimSpace(config[f.Key])
-			switch {
-			case f.Secret && v != "":
-				fresh[f.Key] = v
-			case f.Secret:
-				v = stored[f.Key]
-			default:
-				plain[f.Key] = v
-			}
-			if v == "" {
-				if !f.Optional {
-					return identity.Invalid(f.Label + " 必填")
-				}
-				continue
-			}
-			if err := f.Check(v); err != nil {
+		js, fresh, err := pluginconfig.Check(p.Fields, config, stored, nil, pluginconfig.Rules{},
+			func(full map[string]string) error {
+				_, err := p.New(full)
 				return err
-			}
-			full[f.Key] = v
-		}
-		if _, err := p.New(full); err != nil {
-			return identity.Invalid(err.Error())
-		}
-
-		js, err := json.Marshal(plain)
+			})
 		if err != nil {
 			return err
 		}
@@ -128,33 +100,15 @@ func (s *Store) Put(ctx context.Context, kind, plugin string, config map[string]
 		} else if n == 0 {
 			return db.ErrConflict // the secrets read above may be another plugin's now
 		}
-		for k, v := range fresh {
-			sealed, err := s.keyring.Seal([]byte(v), aad(kind, plugin, k))
-			if err != nil {
-				return err
-			}
-			if err := q.PutChannelSecret(ctx, sqlc.PutChannelSecretParams{Kind: kind, Field: k, Value: sealed}); err != nil {
-				return err
-			}
+		secrets := pluginconfig.NewSecrets(s.keyring, "channel", kind, plugin)
+		if err := secrets.Write(fresh, func(field string, sealed []byte) error {
+			return q.PutChannelSecret(ctx, sqlc.PutChannelSecretParams{Kind: kind, Field: field, Value: sealed})
+		}); err != nil {
+			return err
 		}
 		detail := by.Detail(map[string]string{"kind": kind})
 		return q.Audit(ctx, sqlc.AuditParams{Event: "channel.saved", Detail: detail})
 	})
-}
-
-// Check tells the admin what is wrong with v as f's value, if anything.
-func (f Field) Check(v string) error {
-	switch f.Type {
-	case "number":
-		if _, err := strconv.Atoi(v); err != nil {
-			return identity.Invalid(f.Label + " 须为整数")
-		}
-	case "url":
-		if !urlcheck.Valid(v, urlcheck.Policy{Schemes: []string{"https", "http"}, Host: true}) {
-			return identity.Invalid(f.Label + " 须为 http(s) URL")
-		}
-	}
-	return nil
 }
 
 // Delete turns off codes of kind, audited as done by by.
@@ -192,17 +146,9 @@ func (s *Store) secrets(ctx context.Context, q *sqlc.Queries, kind, plugin strin
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
-	for _, r := range rows {
-		v, err := s.keyring.Open(r.Value, aad(kind, plugin, r.Field))
-		if err != nil {
-			return nil, err
-		}
-		out[r.Field] = string(v)
+	sealed := make([]pluginconfig.Sealed, len(rows))
+	for i, r := range rows {
+		sealed[i] = pluginconfig.Sealed{Field: r.Field, Value: r.Value}
 	}
-	return out, nil
-}
-
-func aad(kind, plugin, field string) []byte {
-	return []byte("channel:" + kind + ":" + plugin + ":" + field)
+	return pluginconfig.NewSecrets(s.keyring, "channel", kind, plugin).Open(sealed)
 }

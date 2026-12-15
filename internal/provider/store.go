@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/pluginconfig"
 	"github.com/zibyn/polaris/internal/profile"
 )
 
@@ -46,26 +48,34 @@ type Store struct {
 	q       *sqlc.Queries
 	keyring *crypt.Keyring
 	ids     *identity.Store
+
+	mu    sync.Mutex
+	cache map[string]built
+}
+
+// built is a Provider instance built from one version of its settings.
+type built struct {
+	version  int64
+	provider Redirect
 }
 
 // loginTTL is how long a sign-in at a Provider may take to come back.
 const loginTTL = 10 * time.Minute
 
 func NewStore(pool *pgxpool.Pool, keyring *crypt.Keyring, ids *identity.Store) *Store {
-	return &Store{pool: pool, q: sqlc.New(pool), keyring: keyring, ids: ids}
+	return &Store{pool: pool, q: sqlc.New(pool), keyring: keyring, ids: ids, cache: map[string]built{}}
 }
 
 // Settings are a Provider as an admin may read them: secret fields show only
 // when they were last set.
 type Settings struct {
-	ID        string               `json:"id"`
-	Type      string               `json:"type"`
-	Name      string               `json:"name"`
-	Enabled   bool                 `json:"enabled"`
-	Config    map[string]string    `json:"config" doc:"Fields that are not secret"`
-	Secrets   map[string]time.Time `json:"secrets" doc:"When each secret field was last set"`
-	CreatedAt time.Time            `json:"createdAt" doc:"The login page lists Providers in this order"`
-	Bound     int64                `json:"bound" doc:"Users with an External Identity of it"`
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+	pluginconfig.Settings
+	CreatedAt time.Time `json:"createdAt" doc:"The login page lists Providers in this order"`
+	Bound     int64     `json:"bound" doc:"Users with an External Identity of it"`
 	// The Users who could no longer sign in were it disabled.
 	OnlyLoginPath int64 `json:"onlyLoginPath" doc:"Bound Users with no other way to sign in"`
 }
@@ -80,10 +90,7 @@ func (s *Store) List(ctx context.Context) ([]Settings, error) {
 	for _, r := range rows {
 		p := Settings{ID: r.ID, Type: r.Type, Name: r.Name, Enabled: r.Enabled, CreatedAt: r.CreatedAt.Time,
 			Bound: r.Bound, OnlyLoginPath: r.OnlyLoginPath}
-		if err := json.Unmarshal(r.Config, &p.Config); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(r.Secrets, &p.Secrets); err != nil {
+		if err := p.Load(r.Config, r.Secrets); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -102,7 +109,7 @@ func (s *Store) Create(ctx context.Context, id, typ, name string, config map[str
 	if !idRE.MatchString(id) {
 		return identity.Invalid("Provider ID 须为 1–32 位小写字母、数字或 -,以字母或数字开头")
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		plain, fresh, err := s.check(ctx, q, t, id, name, config, nil)
 		if err != nil {
@@ -119,14 +126,18 @@ func (s *Store) Create(ctx context.Context, id, typ, name string, config map[str
 		}
 		detail := by.Detail(map[string]string{"id": id, "type": typ})
 		return q.Audit(ctx, sqlc.AuditParams{Event: "provider.created", Detail: detail})
-	})
+	}); err != nil {
+		return err
+	}
+	s.invalidate(id)
+	return nil
 }
 
 // Update changes a Provider's name and settings, audited as done by by. An
 // empty secret field keeps the stored value; an Immutable field must stay as
 // it is.
 func (s *Store) Update(ctx context.Context, id, name string, config map[string]string, by audit.Actor) error {
-	return db.Retry(ctx, s.pool, func(tx pgx.Tx) error {
+	err := db.Retry(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		r, err := q.GetProvider(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -157,6 +168,11 @@ func (s *Store) Update(ctx context.Context, id, name string, config map[string]s
 		detail := by.Detail(map[string]string{"id": id})
 		return q.Audit(ctx, sqlc.AuditParams{Event: "provider.updated", Detail: detail})
 	})
+	if err != nil {
+		return err
+	}
+	s.invalidate(id)
+	return nil
 }
 
 // check validates name and config against t, returning the plain settings
@@ -173,59 +189,48 @@ func (s *Store) check(ctx context.Context, q *sqlc.Queries, t *Type, id, name st
 			return nil, nil, err
 		}
 	}
-	plain, full, fresh := map[string]string{}, map[string]string{}, map[string]string{}
-	for _, f := range t.Fields {
-		v := strings.TrimSpace(config[f.Key])
-		switch {
-		case f.Secret && v != "":
-			fresh[f.Key] = v
-		case f.Secret:
-			v = stored[f.Key]
-		default:
-			plain[f.Key] = v
+	fields := make([]pluginconfig.Field, len(t.Fields))
+	immutable := make(map[string]bool, len(t.Fields))
+	for i, f := range t.Fields {
+		fields[i] = f.Field
+		if f.Immutable {
+			immutable[f.Key] = true
 		}
-		if old != nil && f.Immutable && v != old[f.Key] {
-			return nil, nil, identity.Invalid(f.Label + " 添加后不能修改")
-		}
-		if v == "" {
-			if !f.Optional {
-				return nil, nil, identity.Invalid(f.Label + " 必填")
-			}
-			continue
-		}
-		if err := f.Check(v); err != nil {
-			return nil, nil, err
-		}
-		full[f.Key] = v
 	}
-	if _, err := t.New(full); err != nil {
-		return nil, nil, identity.Invalid(err.Error())
-	}
-	js, err := json.Marshal(plain)
-	return js, fresh, err
+	return pluginconfig.Check(fields, config, stored, old,
+		pluginconfig.Rules{Immutable: func(key string) bool { return immutable[key] }},
+		func(full map[string]string) error {
+			_, err := t.New(full)
+			return err
+		})
 }
 
 func (s *Store) putSecrets(ctx context.Context, q *sqlc.Queries, id string, fresh map[string]string) error {
-	for k, v := range fresh {
-		sealed, err := s.keyring.Seal([]byte(v), secretAAD(id, k))
-		if err != nil {
-			return err
-		}
-		if err := q.PutProviderSecret(ctx, sqlc.PutProviderSecretParams{Provider: id, Field: k, Value: sealed}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return pluginconfig.NewSecrets(s.keyring, "provider", id).Write(fresh, func(field string, sealed []byte) error {
+		return q.PutProviderSecret(ctx, sqlc.PutProviderSecretParams{Provider: id, Field: field, Value: sealed})
+	})
 }
 
 // SetEnabled turns a Provider on or off. A disabled one leaves the login
 // page, and its External Identities sign nobody in. Audited as done by by.
 func (s *Store) SetEnabled(ctx context.Context, id string, enabled bool, by audit.Actor) error {
 	n, err := s.q.SetProviderEnabled(ctx, sqlc.SetProviderEnabledParams{ID: id, Enabled: enabled, ByID: by.ID, ByType: by.Type})
-	if err == nil && n == 0 {
+	if err != nil {
+		return err
+	}
+	if n == 0 {
 		return ErrNotFound
 	}
-	return err
+	s.invalidate(id)
+	return nil
+}
+
+// invalidate drops the cached Provider instance of id, so its next build
+// starts afresh.
+func (s *Store) invalidate(id string) {
+	s.mu.Lock()
+	delete(s.cache, id)
+	s.mu.Unlock()
 }
 
 // Delete removes a Provider no External Identity uses, audited as done by by.
@@ -235,8 +240,11 @@ func (s *Store) Delete(ctx context.Context, id string, by audit.Actor) error {
 		return ErrBound
 	} else if err == nil && n == 0 {
 		return ErrNotFound
+	} else if err != nil {
+		return err
 	}
-	return err
+	s.invalidate(id)
+	return nil
 }
 
 // Button is an enabled Provider on the login page.
@@ -438,8 +446,9 @@ func (s *Store) provider(ctx context.Context, id string) (Redirect, error) {
 	return s.build(ctx, id, true)
 }
 
-// build builds the Provider id; with enabledOnly, a disabled one is
-// ErrNotFound.
+// build returns the Provider instance for the current version of id's
+// settings, building it only when no instance of that version is cached;
+// with enabledOnly, a disabled one is ErrNotFound.
 func (s *Store) build(ctx context.Context, id string, enabledOnly bool) (Redirect, error) {
 	r, err := s.q.GetProvider(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && enabledOnly && !r.Enabled {
@@ -447,6 +456,12 @@ func (s *Store) build(ctx context.Context, id string, enabledOnly bool) (Redirec
 	} else if err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	if b, ok := s.cache[id]; ok && b.version == r.Version {
+		s.mu.Unlock()
+		return b.provider, nil
+	}
+	s.mu.Unlock()
 	t := GetType(r.Type)
 	if t == nil {
 		return nil, fmt.Errorf("provider type %q is not in this build", r.Type)
@@ -458,7 +473,17 @@ func (s *Store) build(ctx context.Context, id string, enabledOnly bool) (Redirec
 	if err := json.Unmarshal(r.Config, &config); err != nil {
 		return nil, err
 	}
-	return t.New(config)
+	p, err := t.New(config)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b, ok := s.cache[id]; ok && b.version == r.Version {
+		return b.provider, nil
+	}
+	s.cache[id] = built{version: r.Version, provider: p}
+	return p, nil
 }
 
 // Unbind removes the User's External Identity at the Provider id, unless it
@@ -536,18 +561,12 @@ func (s *Store) secrets(ctx context.Context, q *sqlc.Queries, id string) (map[st
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
-	for _, r := range rows {
-		v, err := s.keyring.Open(r.Value, secretAAD(id, r.Field))
-		if err != nil {
-			return nil, err
-		}
-		out[r.Field] = string(v)
+	sealed := make([]pluginconfig.Sealed, len(rows))
+	for i, r := range rows {
+		sealed[i] = pluginconfig.Sealed{Field: r.Field, Value: r.Value}
 	}
-	return out, nil
+	return pluginconfig.NewSecrets(s.keyring, "provider", id).Open(sealed)
 }
-
-func secretAAD(id, field string) []byte { return []byte("provider:" + id + ":" + field) }
 
 func tokenAAD(id, subject string) []byte {
 	return []byte("external_identity:" + id + ":" + subject)

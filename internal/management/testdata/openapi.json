@@ -1351,11 +1351,11 @@
           "type",
           "name",
           "enabled",
-          "config",
-          "secrets",
           "createdAt",
           "bound",
-          "onlyLoginPath"
+          "onlyLoginPath",
+          "config",
+          "secrets"
         ],
         "type": "object"
       },
@@ -1702,9 +1702,9 @@
         "required": [
           "kind",
           "plugin",
+          "updatedAt",
           "config",
-          "secrets",
-          "updatedAt"
+          "secrets"
         ],
         "type": "object"
       },

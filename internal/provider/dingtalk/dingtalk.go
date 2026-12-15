@@ -21,7 +21,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/zibyn/polaris/internal/channel"
+	"github.com/zibyn/polaris/internal/pluginconfig"
 	"github.com/zibyn/polaris/internal/provider"
 )
 
@@ -44,9 +44,9 @@ func init() {
 		// Neither is immutable: the unionId is the same across one
 		// developer organization's apps.
 		Fields: []provider.ConfigField{
-			{Field: channel.Field{Key: "client_id", Label: "Client ID(AppKey)", Type: "text",
+			{Field: pluginconfig.Field{Key: "client_id", Label: "Client ID(AppKey)", Type: "text",
 				Help: "企业内部应用的 AppKey。应用需开通 Contact.User.Read、成员信息读权限和企业员工手机号信息权限，并将回调 URL 添加为重定向 URL。仅本组织成员可登录"}},
-			{Field: channel.Field{Key: "client_secret", Label: "Client Secret(AppSecret)", Type: "text", Secret: true}},
+			{Field: pluginconfig.Field{Key: "client_secret", Label: "Client Secret(AppSecret)", Type: "text", Secret: true}},
 		},
 		New: func(c map[string]string) (provider.Redirect, error) {
 			return &upstream{clientID: c["client_id"], secret: c["client_secret"]}, nil

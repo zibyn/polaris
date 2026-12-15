@@ -22,7 +22,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
-	"github.com/zibyn/polaris/internal/channel"
+	"github.com/zibyn/polaris/internal/pluginconfig"
 	"github.com/zibyn/polaris/internal/provider"
 )
 
@@ -41,12 +41,12 @@ func init() {
 			Icon:  `<svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px;fill:currentColor;margin-top:-2px"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>`},
 		Fields: []provider.ConfigField{
 			// Apple's sub is per team: another team is another set of Users.
-			{Field: channel.Field{Key: "team_id", Label: "Team ID", Type: "text"}, Immutable: true},
-			{Field: channel.Field{Key: "key_id", Label: "Key ID", Type: "text"}},
-			{Field: channel.Field{Key: "private_key", Label: "私钥(.p8)", Type: "text", Secret: true,
+			{Field: pluginconfig.Field{Key: "team_id", Label: "Team ID", Type: "text"}, Immutable: true},
+			{Field: pluginconfig.Field{Key: "key_id", Label: "Key ID", Type: "text"}},
+			{Field: pluginconfig.Field{Key: "private_key", Label: "私钥(.p8)", Type: "text", Secret: true,
 				Help: "粘贴 .p8 文件的全部内容"}},
-			{Field: channel.Field{Key: "services_id", Label: "Services ID", Type: "text", Help: "用于 Web 登录"}},
-			{Field: channel.Field{Key: "bundle_id", Label: "Bundle ID", Type: "text", Optional: true, Help: "用于 iOS App 登录"}},
+			{Field: pluginconfig.Field{Key: "services_id", Label: "Services ID", Type: "text", Help: "用于 Web 登录"}},
+			{Field: pluginconfig.Field{Key: "bundle_id", Label: "Bundle ID", Type: "text", Optional: true, Help: "用于 iOS App 登录"}},
 		},
 		New: func(c map[string]string) (provider.Redirect, error) {
 			key, err := parseP8(c["private_key"])
