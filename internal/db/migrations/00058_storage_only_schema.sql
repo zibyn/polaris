@@ -28,8 +28,7 @@ ALTER TABLE settings
     ALTER COLUMN brand_name DROP DEFAULT,
     ALTER COLUMN brand_logo DROP DEFAULT,
     ALTER COLUMN brand_color DROP DEFAULT;
--- pow_secret is now generated in Go on first start (pow.New).
-UPDATE settings SET pow_secret = '';
+-- pow_secret keeps any existing value; pow.New generates one in Go when empty.
 
 ALTER TABLE applications
     ALTER COLUMN builtin DROP DEFAULT,

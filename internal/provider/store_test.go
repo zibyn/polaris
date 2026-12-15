@@ -9,7 +9,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -201,6 +204,154 @@ func TestProviderStoreRebuildsAfterDeleteAndRecreate(t *testing.T) {
 	}
 	if api.gettokens != 1 {
 		t.Errorf("gettoken called %d times, want 1 after delete and recreate", api.gettokens)
+	}
+}
+
+// slowRedirect is a Provider type whose New can be blocked by a test, to
+// observe how many instances concurrent cache misses build.
+type slowRedirect struct{}
+
+func (slowRedirect) AuthURL(context.Context, string, string, string, string) (string, error) {
+	return "https://auth.example/authorize", nil
+}
+func (slowRedirect) Callback(context.Context, url.Values, string, string, string) (provider.Identity, error) {
+	return provider.Identity{Subject: "s"}, nil
+}
+
+type buildGate struct {
+	mu      sync.Mutex
+	builds  int
+	entered chan struct{}
+	release chan struct{}
+}
+
+var slowBuild atomic.Pointer[buildGate]
+
+func init() {
+	provider.Register(provider.Type{
+		Key:  "slowtest",
+		Name: "Slow",
+		New: func(map[string]string) (provider.Redirect, error) {
+			if g := slowBuild.Load(); g != nil {
+				g.mu.Lock()
+				g.builds++
+				g.mu.Unlock()
+				g.entered <- struct{}{}
+				<-g.release
+			}
+			return slowRedirect{}, nil
+		},
+	})
+}
+
+func TestProviderStoreBuildsOnceForConcurrentMisses(t *testing.T) {
+	store, _, _ := newStore(t)
+	ctx := context.Background()
+	if err := store.Create(ctx, "slow", "slowtest", "Slow", map[string]string{}, audit.User("")); err != nil {
+		t.Fatal(err)
+	}
+	g := &buildGate{entered: make(chan struct{}, 20), release: make(chan struct{})}
+	slowBuild.Store(g)
+	defer slowBuild.Store(nil)
+
+	const n = 10
+	var start, done sync.WaitGroup
+	start.Add(1)
+	errs := make(chan error, n)
+	for range n {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			start.Wait()
+			_, err := store.Begin(ctx, "https://auth.example", "slow", "authn", "binder")
+			errs <- err
+		}()
+	}
+	start.Done()
+	select {
+	case <-g.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("New was never called")
+	}
+	// A serialised miss lets no second builder enter; without serialisation
+	// the other goroutines reach New too.
+	select {
+	case <-g.entered:
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(g.release)
+	done.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.mu.Lock()
+	builds := g.builds
+	g.mu.Unlock()
+	if builds != 1 {
+		t.Errorf("New built %d instances for concurrent misses, want 1", builds)
+	}
+}
+
+// Replica B keeps the instance it cached. Deleting and recreating the
+// Provider on replica A restarts version at 1 with a new created_at and
+// settings; B must build the new one, not reuse the old instance.
+func TestProviderStoreRebuildsAfterDeleteAndRecreateOnAnotherReplica(t *testing.T) {
+	api := startWeCom(t)
+	a, pool, keyring := newStore(t)
+	b := provider.NewStore(pool, keyring, identity.New(pool, keyring))
+	createWeCom(t, a, "wrong")
+	ctx := context.Background()
+	if err := signInWeCom(t, b, "corp"); err == nil {
+		t.Fatal("sign-in with the wrong secret succeeded")
+	}
+	var oldCreated time.Time
+	if err := pool.QueryRow(ctx, "SELECT created_at FROM providers WHERE id = 'corp'").Scan(&oldCreated); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Delete(ctx, "corp", audit.User("")); err != nil {
+		t.Fatal(err)
+	}
+	createWeCom(t, a, "shh")
+	var newCreated time.Time
+	if err := pool.QueryRow(ctx, "SELECT created_at FROM providers WHERE id = 'corp'").Scan(&newCreated); err != nil {
+		t.Fatal(err)
+	}
+	if !newCreated.After(oldCreated) {
+		t.Fatalf("recreated created_at %v is not after %v", newCreated, oldCreated)
+	}
+	if err := signInWeCom(t, b, "corp"); err != nil {
+		t.Fatalf("sign-in on replica B after recreate: %v", err)
+	}
+	if api.gettokens != 1 || api.secret != "shh" {
+		t.Errorf("gettoken called %d times with %q, want 1 with the new secret", api.gettokens, api.secret)
+	}
+}
+
+// Disabling and enabling on replica A invalidates replica B's cached
+// instance (its cached WeCom token must not survive).
+func TestProviderStoreDisableAndEnableInvalidatesAnotherReplica(t *testing.T) {
+	api := startWeCom(t)
+	a, pool, keyring := newStore(t)
+	b := provider.NewStore(pool, keyring, identity.New(pool, keyring))
+	createWeCom(t, a, "shh")
+	ctx := context.Background()
+	if err := signInWeCom(t, b, "corp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetEnabled(ctx, "corp", false, audit.User("")); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetEnabled(ctx, "corp", true, audit.User("")); err != nil {
+		t.Fatal(err)
+	}
+	if err := signInWeCom(t, b, "corp"); err != nil {
+		t.Fatal(err)
+	}
+	if api.gettokens != 2 {
+		t.Errorf("gettoken called %d times, want 2 after disable and enable on another replica", api.gettokens)
 	}
 }
 

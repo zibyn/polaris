@@ -110,6 +110,40 @@ func TestSchemaShape(t *testing.T) {
 	}
 }
 
+// Upgrading to the storage-only schema keeps an existing PoW secret: old
+// replicas still hold it in memory during a rolling upgrade, and pow.New
+// generates one only when the column is empty.
+func TestMigrationKeepsPoWSecret(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.Fresh(t)
+	sub, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer sqlDB.Close() //nolint:errcheck
+	p, err := goose.NewProvider(goose.DialectPostgres, sqlDB, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.UpTo(ctx, 57); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE settings SET pow_secret = 'keep'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var secret string
+	if err := pool.QueryRow(ctx, "SELECT pow_secret FROM settings").Scan(&secret); err != nil {
+		t.Fatal(err)
+	}
+	if secret != "keep" {
+		t.Errorf("pow_secret after Up = %q, want keep", secret)
+	}
+}
+
 // The new migration's Down brings back the old shape: the generated pending
 // column, the business defaults and the generated ids.
 func TestMigrationDownRestoresOldShape(t *testing.T) {

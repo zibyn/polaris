@@ -54,9 +54,12 @@ type Store struct {
 }
 
 // built is a Provider instance built from one version of its settings.
+// createdAt identifies the row itself: deleting and recreating a Provider
+// restarts version at 1, but the new row has a new createdAt.
 type built struct {
-	version  int64
-	provider Redirect
+	version   int64
+	createdAt time.Time
+	provider  Redirect
 }
 
 // loginTTL is how long a sign-in at a Provider may take to come back.
@@ -456,12 +459,13 @@ func (s *Store) build(ctx context.Context, id string, enabledOnly bool) (Redirec
 	} else if err != nil {
 		return nil, err
 	}
+	// Serialise cache misses: concurrent first requests for one Provider
+	// must share the instance they build (and its token/backoff state).
 	s.mu.Lock()
-	if b, ok := s.cache[id]; ok && b.version == r.Version {
-		s.mu.Unlock()
+	defer s.mu.Unlock()
+	if b, ok := s.cache[id]; ok && b.version == r.Version && b.createdAt.Equal(r.CreatedAt.Time) {
 		return b.provider, nil
 	}
-	s.mu.Unlock()
 	t := GetType(r.Type)
 	if t == nil {
 		return nil, fmt.Errorf("provider type %q is not in this build", r.Type)
@@ -477,12 +481,7 @@ func (s *Store) build(ctx context.Context, id string, enabledOnly bool) (Redirec
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if b, ok := s.cache[id]; ok && b.version == r.Version {
-		return b.provider, nil
-	}
-	s.cache[id] = built{version: r.Version, provider: p}
+	s.cache[id] = built{version: r.Version, createdAt: r.CreatedAt.Time, provider: p}
 	return p, nil
 }
 

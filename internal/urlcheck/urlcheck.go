@@ -59,7 +59,7 @@ func Valid(s string, p Policy) bool {
 	if p.Host && u.Host == "" {
 		return false
 	}
-	if p.NoFragment && u.Fragment != "" {
+	if p.NoFragment && (u.Fragment != "" || strings.Contains(s, "#")) {
 		return false
 	}
 	if p.NoUserinfo && u.User != nil {

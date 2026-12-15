@@ -16,7 +16,7 @@ FROM providers p
 ORDER BY p.created_at;
 
 -- name: GetProvider :one
-SELECT type, name, enabled, config, version FROM providers WHERE id = $1;
+SELECT type, name, enabled, config, version, created_at FROM providers WHERE id = $1;
 
 -- name: EnabledProviders :many
 SELECT id, type, name FROM providers WHERE enabled ORDER BY created_at;
@@ -32,7 +32,7 @@ WHERE id = @id AND version = @version;
 -- name: SetProviderEnabled :execrows
 -- Audited with who did it.
 WITH put AS (
-    UPDATE providers SET enabled = @enabled WHERE providers.id = @id RETURNING providers.id
+    UPDATE providers SET enabled = @enabled, version = version + 1 WHERE providers.id = @id RETURNING providers.id
 )
 INSERT INTO audit_log (event, sub, detail)
 SELECT CASE WHEN @enabled::boolean THEN 'provider.enabled' ELSE 'provider.disabled' END, NULL,

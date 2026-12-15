@@ -2,6 +2,7 @@ package management_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -171,14 +172,31 @@ func permissionLabel(p string) string {
 	return p
 }
 
-// routeMetadataFromSource maps each registered route to the Go handler
+// mayManageRoutesFromSource maps each registered route to the Go handler
 // method named in its huma registration, and finds every handler method that
-// reaches mayManage (directly or through helper methods).
+// reaches mayManage directly, through helper methods/functions, or through
+// closures. Every registered route must be mapped: an unrecognised
+// registration shape is a test failure, not a silent skip.
 func mayManageRoutesFromSource(t *testing.T) map[routeKey]bool {
 	t.Helper()
-	entries, err := os.ReadDir(".")
+	files, err := parseManagementFiles()
 	if err != nil {
 		t.Fatal(err)
+	}
+	routes, err := mayManageRoutes(files, registeredRoutes(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routes) == 0 {
+		t.Fatal("found no Management API routes that reach mayManage")
+	}
+	return routes
+}
+
+func parseManagementFiles() (map[string]*ast.File, error) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		return nil, err
 	}
 	fset := token.NewFileSet()
 	files := map[string]*ast.File{}
@@ -189,35 +207,107 @@ func mayManageRoutesFromSource(t *testing.T) map[routeKey]bool {
 		}
 		f, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		files[name] = f
+	}
+	return files, nil
+}
+
+// mayManageRoutes is the analysis behind mayManageRoutesFromSource. It takes
+// the parsed sources and the full registered route set so tests can exercise
+// its failure modes with synthetic sources.
+func mayManageRoutes(files map[string]*ast.File, registered map[routeKey]string) (map[routeKey]bool, error) {
+	mapped := map[routeKey]string{}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			r, handler, ok := registeredCall(call)
+			if ok {
+				mapped[r] = handler
+			}
+			return true
+		})
+	}
+	var unmapped []string
+	for r := range registered {
+		if _, ok := mapped[r]; !ok {
+			unmapped = append(unmapped, r.String())
+		}
+	}
+	for r := range mapped {
+		if _, ok := registered[r]; !ok {
+			unmapped = append(unmapped, r.String()+" (mapped but not registered)")
+		}
+	}
+	slices.Sort(unmapped)
+	if len(unmapped) > 0 {
+		return nil, fmt.Errorf("cannot map Management API routes to handlers: %s", strings.Join(unmapped, ", "))
+	}
+
+	serviceMethods := map[string]bool{}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if ok && fn.Recv != nil && serviceReceiver(fn.Recv) {
+				serviceMethods[fn.Name.Name] = true
+			}
+		}
+	}
+
+	bodies := map[string][]ast.Node{}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Body == nil {
+					continue
+				}
+				key := "func:" + d.Name.Name
+				if d.Recv != nil {
+					key = "method:" + d.Name.Name
+				}
+				bodies[key] = append(bodies[key], d.Body)
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, value := range vs.Values {
+						lit, ok := value.(*ast.FuncLit)
+						if !ok || len(vs.Names) == 0 {
+							continue
+						}
+						name := vs.Names[min(i, len(vs.Names)-1)].Name
+						bodies["func:"+name] = append(bodies["func:"+name], lit.Body)
+					}
+				}
+			}
+		}
 	}
 
 	calls := map[string][]string{}
 	direct := map[string]bool{}
-	for _, f := range files {
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv == nil || fn.Body == nil || !serviceReceiver(fn.Recv) {
-				continue
-			}
-			name := fn.Name.Name
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
+	for key, nodes := range bodies {
+		for _, body := range nodes {
+			ast.Inspect(body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
 				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "s" {
-					called := sel.Sel.Name
+				switch fun := call.Fun.(type) {
+				case *ast.Ident:
+					calls[key] = append(calls[key], "func:"+fun.Name)
+				case *ast.SelectorExpr:
+					called := fun.Sel.Name
 					if called == "mayManage" {
-						direct[name] = true
-					} else {
-						calls[name] = append(calls[name], called)
+						direct[key] = true
+					} else if serviceMethods[called] {
+						calls[key] = append(calls[key], "method:"+called)
 					}
 				}
 				return true
@@ -225,18 +315,18 @@ func mayManageRoutesFromSource(t *testing.T) map[routeKey]bool {
 		}
 	}
 	required := map[string]bool{}
-	for name := range direct {
-		required[name] = true
+	for key := range direct {
+		required[key] = true
 	}
 	for changed := true; changed; {
 		changed = false
-		for name, c := range calls {
-			if required[name] {
+		for key, callees := range calls {
+			if required[key] {
 				continue
 			}
-			for _, callee := range c {
+			for _, callee := range callees {
 				if required[callee] {
-					required[name] = true
+					required[key] = true
 					changed = true
 					break
 				}
@@ -245,23 +335,83 @@ func mayManageRoutesFromSource(t *testing.T) map[routeKey]bool {
 	}
 
 	routes := map[routeKey]bool{}
-	for _, f := range files {
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			r, handler, ok := registeredCall(call)
-			if ok && required[handler] {
-				routes[r] = true
-			}
-			return true
-		})
+	for r, handler := range mapped {
+		if required["method:"+handler] {
+			routes[r] = true
+		}
 	}
-	if len(routes) == 0 {
-		t.Fatal("found no Management API routes that reach mayManage")
+	return routes, nil
+}
+
+// TestMayManageRoutesSyntheticSources checks that the analysis propagates
+// mayManage through package helpers and closures, and fails on a registered
+// route whose registration shape it cannot map.
+func TestMayManageRoutesSyntheticSources(t *testing.T) {
+	parse := func(t *testing.T, name, src string) map[string]*ast.File {
+		t.Helper()
+		f, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]*ast.File{name: f}
 	}
-	return routes
+	const route = "PUT /things/{id}"
+	registered := map[routeKey]string{{http.MethodPut, "/things/{id}"}: "things:write"}
+
+	t.Run("package helper", func(t *testing.T) {
+		src := `package management
+func (s *Service) register(api huma.API) {
+	op(api, http.MethodPut, "put-thing", "things:write", "/things/{id}", "Set a thing", s.putThing)
+}
+func (s *Service) putThing(ctx context.Context, in *input) (*output, error) {
+	return nil, checkSub(s, in.Sub)
+}
+func checkSub(s *Service, sub string) error {
+	return s.mayManage(context.Background(), sub)
+}
+`
+		routes, err := mayManageRoutes(parse(t, "synthetic.go", src), registered)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !routes[routeKey{http.MethodPut, "/things/{id}"}] {
+			t.Fatalf("package helper call did not taint the route (%v)", route)
+		}
+	})
+
+	t.Run("closure", func(t *testing.T) {
+		src := `package management
+func (s *Service) register(api huma.API) {
+	op(api, http.MethodPut, "put-thing", "things:write", "/things/{id}", "Set a thing", s.putThing)
+}
+func (s *Service) putThing(ctx context.Context, in *input) (*output, error) {
+	check := func() error { return s.mayManage(ctx, in.Sub) }
+	return nil, check()
+}
+`
+		routes, err := mayManageRoutes(parse(t, "synthetic.go", src), registered)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !routes[routeKey{http.MethodPut, "/things/{id}"}] {
+			t.Fatalf("closure call did not taint the route (%v)", route)
+		}
+	})
+
+	t.Run("unmapped registration", func(t *testing.T) {
+		src := `package management
+func (s *Service) register(api huma.API) {
+	huma.Register(api, huma.Operation{Method: http.MethodPut, Path: "/things/{id}"}, s.putThing)
+}
+func (s *Service) putThing(ctx context.Context, in *input) (*output, error) {
+	return nil, s.mayManage(ctx, in.Sub)
+}
+`
+		_, err := mayManageRoutes(parse(t, "synthetic.go", src), registered)
+		if err == nil || !strings.Contains(err.Error(), "PUT /things/{id}") {
+			t.Fatalf("unmapped route error = %v, want mention of PUT /things/{id}", err)
+		}
+	})
 }
 
 func serviceReceiver(recv *ast.FieldList) bool {
