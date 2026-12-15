@@ -192,7 +192,7 @@ func Touch(ctx context.Context, q *sqlc.Queries, idHash []byte, ip, ua pgtype.Te
 	}
 	lapses := LapsesAt(st.AuthTime, st.Now, st.Idle, st.Max)
 	return q.TouchSession(ctx, sqlc.TouchSessionParams{
-		ID: st.ID, Now: TS(st.Now), LapsesAt: TS(lapses), Ip: ip, UserAgent: ua,
+		ID: st.ID, IDHash: idHash, Now: TS(st.Now), LapsesAt: TS(lapses), Ip: ip, UserAgent: ua,
 	})
 }
 
@@ -218,7 +218,7 @@ func Renew(ctx context.Context, q *sqlc.Queries, in RenewInput) (sqlc.RenewSessi
 	}
 	lapses := LapsesAt(in.AuthTime, st.Now, st.Idle, st.Max)
 	return q.RenewSession(ctx, sqlc.RenewSessionParams{
-		ID: st.ID, UserID: in.UserID, NewHash: in.NewHash, AuthTime: TS(in.AuthTime),
+		ID: st.ID, OldHash: in.OldHash, UserID: in.UserID, NewHash: in.NewHash, AuthTime: TS(in.AuthTime),
 		Now: TS(st.Now), LapsesAt: TS(lapses), Amr: in.Amr, LoginMethod: in.LoginMethod,
 		Ip: in.Ip, UserAgent: in.UserAgent,
 	})

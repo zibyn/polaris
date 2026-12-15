@@ -2,7 +2,10 @@ package account_test
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -170,5 +173,74 @@ func TestReauthenticationWithSyncedPasskeyWhileLocked(t *testing.T) {
 	if err := e.pool.QueryRow(context.Background(), "SELECT amr FROM sessions").Scan(&amr); err != nil ||
 		!slices.Equal(amr, []string{"swk", "mfa"}) {
 		t.Errorf("amr %v: %v", amr, err)
+	}
+}
+
+// With 两步验证 on by a TOTP and one Passkey, removing both at once leaves
+// one usable factor: one removal goes through, the other is refused 409.
+func TestConcurrentLastFactorRemovals(t *testing.T) {
+	e := start(t)
+	e.user("ALICE", "phone:+8613800138000")
+	tok := e.signIn("ALICE", 0)
+	e.setPasskeyLogin(true)
+	e.enableTwoFactor(tok)
+	last := e.passkey("ALICE", "手机")
+
+	paths := []string{"/v1/account/2fa/totp", "/v1/account/passkeys/" + last}
+	start := make(chan struct{})
+	statuses := make([]int, len(paths))
+	errs := make([]error, len(paths))
+	var wg sync.WaitGroup
+	for i, path := range paths {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, err := http.NewRequest(http.MethodDelete, e.issuer+path, nil)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			req.Header.Set("Authorization", "Bearer "+tok)
+			<-start
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			statuses[i] = resp.StatusCode
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	ok, conflict := 0, 0
+	for i, status := range statuses {
+		if errs[i] != nil {
+			t.Errorf("%s: %v", paths[i], errs[i])
+			continue
+		}
+		switch status {
+		case http.StatusNoContent:
+			ok++
+		case http.StatusConflict:
+			conflict++
+		default:
+			t.Errorf("%s: %d, want 204 or 409", paths[i], status)
+		}
+	}
+	if ok != 1 || conflict != 1 {
+		t.Fatalf("%d succeeded, %d got 409; want 1 and 1 (%v)", ok, conflict, statuses)
+	}
+	facts := e.twoFactorFacts(tok)
+	usable := 0
+	for _, kind := range []string{"totp", "passkey"} {
+		if facts.Factors[kind].Usable {
+			usable++
+		}
+	}
+	if !facts.Enabled || usable != 1 {
+		t.Errorf("after concurrent removals: %+v, want 两步验证 on with one usable factor", facts)
 	}
 }

@@ -29,6 +29,7 @@ import (
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
+	"github.com/zibyn/polaris/internal/otp"
 )
 
 const (
@@ -285,12 +286,6 @@ func (f Factors) SecondStep(amr []string) []Factor {
 	})
 }
 
-// Excluded is whether SecondStep offers no verification factor: only a 恢复码
-// is left, and the User is told to sign in another way (ADR 0037, 0038).
-func (f Factors) Excluded(amr []string) bool {
-	return len(f.SecondStep(amr)) == 0
-}
-
 // SecondFactors reads sub's Factors.
 func (s *Store) SecondFactors(ctx context.Context, sub string) (Factors, error) {
 	return SecondFactors(ctx, s.q, sub)
@@ -331,13 +326,6 @@ func (s *Store) OfferedCodeTo(ctx context.Context, sub string, amr []string, f F
 	return s.CodeTo(ctx, sub, f)
 }
 
-// CodeStore is otp.Service as the second step uses it: sending a code to a
-// phone number or email and checking one.
-type CodeStore interface {
-	Send(ctx context.Context, kind, value, ip string) error
-	Check(ctx context.Context, value, code string) error
-}
-
 // PasskeySignIn is what a Passkey assertion proves: the User and whether the
 // key is synced (backup eligible), which the amr names hwk or swk by.
 // passkey.SignIn is an alias, so *passkey.Store satisfies PasskeyStore.
@@ -352,12 +340,6 @@ type PasskeyStore interface {
 	SecondFactor(ctx context.Context, sub, challenge string, response []byte) (PasskeySignIn, error)
 	ReauthOptions(ctx context.Context, sub, session string) (json.RawMessage, error)
 	Reauth(ctx context.Context, sub, session string, response []byte) (PasskeySignIn, error)
-}
-
-// AttemptStore is identity.Store as the second step uses it: SecondFactor
-// enforces the IP and 2fa:<sub> lockouts and audits login.failed.
-type AttemptStore interface {
-	SecondFactor(ctx context.Context, a identity.Attempt, sub, method string, check func() error) error
 }
 
 // Step is the shared 第二步验证 step used by the hosted login page, the direct
@@ -382,13 +364,13 @@ type AttemptStore interface {
 // from twofactor.Store, identity.Store, otp.Service and passkey.Store.
 type Step struct {
 	factors *Store
-	ids     AttemptStore
-	codes   CodeStore
+	ids     *identity.Store
+	codes   *otp.Service
 	keys    PasskeyStore
 }
 
 // NewStep builds the shared second-factor step from its dependencies.
-func NewStep(factors *Store, ids AttemptStore, codes CodeStore, keys PasskeyStore) *Step {
+func NewStep(factors *Store, ids *identity.Store, codes *otp.Service, keys PasskeyStore) *Step {
 	return &Step{factors: factors, ids: ids, codes: codes, keys: keys}
 }
 
@@ -403,8 +385,6 @@ type CodeTarget struct {
 type Offered struct {
 	// Factors are the factors this step offers, in SecondStep order.
 	Factors []Factor
-	// Codes are the code factors among them, with masked destinations.
-	Codes []CodeTarget
 	// HasTOTP: a TOTP is among Factors.
 	HasTOTP bool
 	// Excluded: no verification factor is offered (none usable, or all were
@@ -414,24 +394,31 @@ type Offered struct {
 
 // Offered reads sub's factors for the second step of a login whose first
 // factor proved amr (nil at reauthentication: every usable factor): the
-// factors offered (Factors.SecondStep), each code factor with its masked
-// destination, whether a TOTP is offered, and whether none is left.
+// factors offered (Factors.SecondStep), whether a TOTP is offered, and
+// whether none is left. It reads no code destinations; CodeTargets does for
+// a caller that shows them.
 func (t *Step) Offered(ctx context.Context, sub string, amr []string) (Offered, error) {
 	f, err := t.factors.SecondFactors(ctx, sub)
 	if err != nil {
 		return Offered{}, err
 	}
 	offered := f.SecondStep(amr)
-	out := Offered{Factors: offered, HasTOTP: slices.Contains(offered, FactorTOTP), Excluded: len(offered) == 0}
+	return Offered{Factors: offered, HasTOTP: slices.Contains(offered, FactorTOTP), Excluded: len(offered) == 0}, nil
+}
+
+// CodeTargets returns each code factor among offered, with the masked phone
+// number or email a code to it goes to.
+func (t *Step) CodeTargets(ctx context.Context, sub string, offered []Factor) ([]CodeTarget, error) {
+	var out []CodeTarget
 	for _, x := range offered {
 		if x.Kind() == "" {
 			continue
 		}
 		to, err := t.factors.CodeTo(ctx, sub, x)
 		if err != nil {
-			return Offered{}, err
+			return nil, err
 		}
-		out.Codes = append(out.Codes, CodeTarget{Factor: x, To: identity.Mask(x.Kind(), to)})
+		out = append(out, CodeTarget{Factor: x, To: identity.Mask(x.Kind(), to)})
 	}
 	return out, nil
 }
@@ -471,11 +458,15 @@ func (t *Step) VerifyTOTP(ctx context.Context, a identity.Attempt, sub string, a
 // apply, a wrong code counts and is audited as login.failed. On success it
 // returns amr with f's amr (sms or otp) and mfa.
 func (t *Step) VerifyCode(ctx context.Context, a identity.Attempt, sub string, amr []string, f Factor, code string, refused error) ([]string, error) {
-	to, err := t.factors.OfferedCodeTo(ctx, sub, amr, f, refused)
-	if err != nil {
-		return nil, err
-	}
-	if err := t.ids.SecondFactor(ctx, a, sub, "code", func() error { return t.codes.Check(ctx, to, code) }); err != nil {
+	var to string
+	if err := t.ids.SecondFactor(ctx, a, sub, "code", func() error {
+		var err error
+		to, err = t.factors.OfferedCodeTo(ctx, sub, amr, f, refused)
+		if err != nil {
+			return err
+		}
+		return t.codes.Check(ctx, to, code)
+	}); err != nil {
 		return nil, err
 	}
 	return AMRCode(amr, f.AMR()), nil

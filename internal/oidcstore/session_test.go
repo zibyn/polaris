@@ -2,11 +2,14 @@ package oidcstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/zibyn/polaris/internal/audit"
@@ -421,4 +424,208 @@ func TestEveryWriterKeepsLapsesAt(t *testing.T) {
 		t.Fatal(n, err)
 	}
 	check("GraceRotateRefreshToken")
+}
+
+// waitLockWaiters blocks until want sessions in this test's database are
+// waiting on a lock, so a concurrent write has read its state and is about
+// to update.
+func waitLockWaiters(t *testing.T, pool interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int
+		if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM pg_locks WHERE NOT granted").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n >= want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d waiting lock(s), want %d", n, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Two callbacks on the same old cookie both read it live; only the first
+// renews the Session, the second finds the cookie gone instead of
+// overwriting the first response's new cookie.
+func TestConcurrentRenewsKeepOneCookie(t *testing.T) {
+	pool, keyring := setup(t)
+	ctx := context.Background()
+	q := sqlc.New(pool)
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	s := New(pool, keyring)
+	oldHash := []byte("old")
+	sess, err := s.CreateSession(ctx, oldHash, "polaris-console", "ALICE", time.Now(), []string{"pwd"}, "password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold the Session row so both renews read the live old state and then
+	// wait to update.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var locked string
+	if err := tx.QueryRow(ctx, "SELECT id FROM sessions WHERE id = $1 FOR UPDATE", sess.ID).Scan(&locked); err != nil {
+		t.Fatal(err)
+	}
+	hashes := [][]byte{[]byte("new-1"), []byte("new-2")}
+	errs := make([]error, 2)
+	var done sync.WaitGroup
+	done.Add(2)
+	for i, h := range hashes {
+		go func() {
+			defer done.Done()
+			_, errs[i] = s.RenewSession(ctx, RenewInput{
+				OldHash: oldHash, NewHash: h, UserID: "ALICE", AuthTime: time.Now(),
+				Amr: []string{"pwd"}, LoginMethod: "password",
+			})
+		}()
+	}
+	waitLockWaiters(t, pool, 2)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	done.Wait()
+	ok, refused := 0, 0
+	var winner []byte
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+			winner = hashes[i]
+		case errors.Is(err, pgx.ErrNoRows):
+			refused++
+		default:
+			t.Errorf("renew: %v", err)
+		}
+	}
+	if ok != 1 || refused != 1 {
+		t.Fatalf("%d renewed, %d found the cookie gone; want 1 and 1: %v", ok, refused, errs)
+	}
+	var got []byte
+	if err := pool.QueryRow(ctx, "SELECT id_hash FROM sessions WHERE id = $1", sess.ID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, winner) {
+		t.Errorf("id_hash = %q, want the winner's %q", got, winner)
+	}
+}
+
+// A Touch or Renew that read a live Session before it was ended must not
+// update it after the end.
+func TestSessionWritesFailAfterInFlightEnd(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		run  func(context.Context, *Store, RenewInput) error
+	}{
+		{"Touch", func(ctx context.Context, s *Store, in RenewInput) error {
+			_, err := s.TouchSession(ctx, in.OldHash, pgtype.Text{}, pgtype.Text{})
+			return err
+		}},
+		{"Renew", func(ctx context.Context, s *Store, in RenewInput) error {
+			_, err := s.RenewSession(ctx, in)
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pool, keyring := setup(t)
+			ctx := context.Background()
+			q := sqlc.New(pool)
+			if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
+				t.Fatal(err)
+			}
+			s := New(pool, keyring)
+			oldHash := []byte("old")
+			sess, err := s.CreateSession(ctx, oldHash, "polaris-console", "ALICE", time.Now(), []string{"pwd"}, "password")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx) //nolint:errcheck
+			var locked string
+			if err := tx.QueryRow(ctx, "SELECT id FROM sessions WHERE id = $1 FOR UPDATE", sess.ID).Scan(&locked); err != nil {
+				t.Fatal(err)
+			}
+			in := RenewInput{
+				OldHash: oldHash, NewHash: []byte("new"), UserID: "ALICE", AuthTime: time.Now(),
+				Amr: []string{"pwd"}, LoginMethod: "password",
+			}
+			errCh := make(chan error, 1)
+			go func() { errCh <- c.run(ctx, s, in) }()
+			waitLockWaiters(t, pool, 1)
+			if _, err := tx.Exec(ctx, "UPDATE sessions SET ended_at = now() WHERE id = $1", sess.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-errCh; !errors.Is(err, pgx.ErrNoRows) {
+				t.Errorf("in-flight write after logout = %v, want pgx.ErrNoRows", err)
+			}
+		})
+	}
+}
+
+// The overview and ending all of a User's Sessions only read unended
+// Sessions: ended rows are history, kept 30 days for the console's list.
+// Unended lapsed Sessions are still read, for Go to judge not live.
+func TestEndedSessionsNotSelectedForLapsesOrStates(t *testing.T) {
+	pool, keyring := setup(t)
+	ctx := context.Background()
+	q := sqlc.New(pool)
+	if err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: "ALICE", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	s := New(pool, keyring)
+	create := func(hash string) string {
+		sess, err := s.CreateSession(ctx, []byte(hash), "polaris-console", "ALICE", time.Now(), []string{"pwd"}, "password")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID
+	}
+	active := create("active")
+	lapsed := create("lapsed")
+	if _, err := pool.Exec(ctx, "UPDATE sessions SET lapses_at = now() - interval '1 day' WHERE id = $1", lapsed); err != nil {
+		t.Fatal(err)
+	}
+	ended := create("ended")
+	if _, err := pool.Exec(ctx, "UPDATE sessions SET ended_at = now() WHERE id = $1", ended); err != nil {
+		t.Fatal(err)
+	}
+	states, err := q.SessionStatesForUser(ctx, "ALICE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(states) != 2 {
+		t.Errorf("SessionStatesForUser returned %d rows, want the 2 unended", len(states))
+	}
+	seen := map[string]bool{}
+	for _, r := range states {
+		seen[r.ID] = true
+		if r.ID == ended {
+			t.Errorf("ended Session in SessionStatesForUser")
+		}
+	}
+	if !seen[active] || !seen[lapsed] {
+		t.Errorf("SessionStatesForUser = %v, want active and lapsed", seen)
+	}
+	lapses, err := q.SessionLapses(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lapses) != 2 {
+		t.Errorf("SessionLapses returned %d rows, want the 2 unended", len(lapses))
+	}
 }

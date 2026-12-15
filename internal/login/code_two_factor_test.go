@@ -294,3 +294,23 @@ func (e *env) failures(key string) int {
 	}
 	return n
 }
+
+// The hosted 两步验证 step gives the lock priority over a code factor that
+// is no longer offered, as the direct API does.
+func TestHostedSecondStepLockBeforeNotOffered(t *testing.T) {
+	e := start(t)
+	sub := e.ownerCodeFactors("email")
+	page := e.passwordToSecondStep()
+	page = e.sendSecondStep(page, "email")
+	ctx := context.Background()
+	if _, err := e.pool.Exec(ctx, "UPDATE identifiers SET second_factor = false WHERE user_id = $1 AND kind = 'email'", sub); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, "INSERT INTO lockouts (key, until) VALUES ($1, now() + interval '15 minutes')", identity.TwoFactorLockKey(sub)); err != nil {
+		t.Fatal(err)
+	}
+	_, page = e.post(page, url.Values{"op": {"code-2fa"}, "factor": {"email"}, "code": {"000000"}})
+	if !strings.Contains(html.UnescapeString(page), identity.ErrTwoFactorLocked.Error()) {
+		t.Errorf("locked with a now-offered-away factor: %s", page)
+	}
+}

@@ -163,7 +163,10 @@ func (s *Service) render(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 		if err != nil {
 			return goidc.StatusFailure, err
 		}
-		p.HasTOTP, p.Excluded, p.Codes = offered.HasTOTP, offered.Excluded, offered.Codes
+		p.HasTOTP, p.Excluded = offered.HasTOTP, offered.Excluded
+		if p.Codes, err = s.secondFactor.CodeTargets(ctx, pl.Sub, offered.Factors); err != nil {
+			return goidc.StatusFailure, err
+		}
 		options, challenge, err := s.secondFactor.BeginPasskey(ctx, pl.Sub)
 		switch {
 		case err == nil:

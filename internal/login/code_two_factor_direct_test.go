@@ -198,3 +198,30 @@ func TestDirectSecondStepCodeMistakes(t *testing.T) {
 		t.Errorf("fifth mistake: %+v", r)
 	}
 }
+
+// A locked 两步验证 refuses with the lock's error before it weighs the
+// submitted code factor, as it did before the shared step: a factor that is
+// no longer offered still answers ErrTwoFactorLocked while locked.
+func TestDirectSecondStepLockBeforeNotOffered(t *testing.T) {
+	e := start(t)
+	sub := e.ownerCodeFactors("email")
+	r := e.appPassword()
+	if r.Next != "email" || r.AuthSession == "" {
+		t.Fatalf("want next email: %+v", r)
+	}
+	as := r.AuthSession
+	if r = e.appSendSecondStep(as, "email"); r.Next != "code" {
+		t.Fatalf("send: %+v", r)
+	}
+	ctx := context.Background()
+	if _, err := e.pool.Exec(ctx, "UPDATE identifiers SET second_factor = false WHERE user_id = $1 AND kind = 'email'", sub); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, "INSERT INTO lockouts (key, until) VALUES ($1, now() + interval '15 minutes')", identity.TwoFactorLockKey(sub)); err != nil {
+		t.Fatal(err)
+	}
+	r = e.challenge(url.Values{"auth_session": {as}, "code": {e.inbox.take(ownerEmail)}})
+	if r.Status != 400 || r.Error != "invalid_request" || r.Describe != identity.ErrTwoFactorLocked.Error() || r.AuthSession != as {
+		t.Errorf("locked with a now-offered-away factor: %+v", r)
+	}
+}

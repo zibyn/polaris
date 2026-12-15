@@ -325,8 +325,6 @@ type ConsumeJTIFunc func(context.Context, string) error
 // require this behavior is disabled.
 type HTTPClientFunc func(context.Context) *http.Client
 
-type RefreshTokenShouldIssueFunc func(context.Context, *Client, *Grant) bool
-
 // TokenOptionsFunc defines a function that returns token configuration and is
 // executed when issuing access tokens.
 type TokenOptionsFunc func(context.Context, *Grant, *Client) TokenOptions

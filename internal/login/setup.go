@@ -7,7 +7,7 @@ import (
 
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/login/flow"
-	"github.com/zibyn/polaris/internal/oidc/goidc"
+	"github.com/zibyn/polaris/internal/twofactor"
 )
 
 type setupForm struct {
@@ -49,7 +49,7 @@ func (s *Service) setup(w http.ResponseWriter, r *http.Request) {
 		// the password by choosing it, so they are signed in with it rather
 		// than asked to type it again, as an accepted invite is; whatever
 		// else a login needs first (nextStep) leaves it to the login page.
-		amr := []string{string(goidc.AMRPassword)}
+		amr := twofactor.AMRFirstPassword()
 		what, err := s.flow.NextStep(r.Context(), sub, amr, false)
 		if err == nil && what == flow.StepDone {
 			_, err = s.newSession(w, r, identity.ConsoleClientID, sub, time.Now(), amr, identity.MethodPassword)

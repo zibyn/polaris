@@ -48,23 +48,25 @@ SELECT s.id, s.user_id, (s.id_hash IS NULL)::boolean AS app, s.auth_time, s.last
        EXTRACT(EPOCH FROM s.max_lifetime)::integer AS max_secs,
        s.ended_at, s.lapses_at, now()::timestamptz AS now
 FROM sessions s
-WHERE s.user_id = @user_id
+WHERE s.user_id = @user_id AND s.ended_at IS NULL
 ORDER BY s.id;
 
 -- name: TouchSession :one
 -- The caller computed lapses_at from the state it read and passes the same
--- database now; the Session is no row once ended or lapsed.
+-- database now; the Session is no row once ended, or no longer under the
+-- cookie hash it read.
 UPDATE sessions SET last_seen_at = sqlc.arg(now)::timestamptz, lapses_at = sqlc.arg(lapses_at)::timestamptz,
     ip = sqlc.narg(ip), user_agent = sqlc.narg(user_agent)
-WHERE sessions.id = @id
+WHERE sessions.id = @id AND sessions.id_hash = @id_hash AND sessions.ended_at IS NULL
 RETURNING id, user_id, auth_time, amr, COALESCE(login_method, '')::text AS login_method, EXTRACT(EPOCH FROM idle_timeout)::integer AS idle_secs;
 
 -- name: RenewSession :one
--- The same User signed in again: new cookie, new auth_time, same Session.
+-- The same User signed in again: new cookie, new auth_time, same Session;
+-- no row unless the old cookie still names the unended Session.
 UPDATE sessions SET id_hash = @new_hash, auth_time = sqlc.arg(auth_time), last_seen_at = sqlc.arg(now)::timestamptz,
     lapses_at = sqlc.arg(lapses_at)::timestamptz, amr = @amr, login_method = @login_method::text,
     ip = sqlc.narg(ip), user_agent = sqlc.narg(user_agent)
-WHERE sessions.id = @id AND sessions.user_id = @user_id
+WHERE sessions.id = @id AND sessions.id_hash = @old_hash AND sessions.user_id = @user_id AND sessions.ended_at IS NULL
 RETURNING id, EXTRACT(EPOCH FROM idle_timeout)::integer AS idle_secs;
 
 -- name: EndSessions :many
@@ -102,7 +104,7 @@ FROM sessions s LEFT JOIN applications a USING (client_id) WHERE s.user_id = $1
 ORDER BY s.last_seen_at DESC;
 
 -- name: SessionLapses :many
-SELECT s.ended_at, s.lapses_at, now()::timestamptz AS now FROM sessions s;
+SELECT s.ended_at, s.lapses_at, now()::timestamptz AS now FROM sessions s WHERE s.ended_at IS NULL;
 
 -- name: DeleteOldSessions :exec
 -- Ended or lapsed for more than 30 days (docs/spec/security-compliance.md).
