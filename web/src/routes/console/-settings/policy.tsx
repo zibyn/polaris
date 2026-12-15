@@ -1,13 +1,13 @@
 import { revalidateLogic, useForm } from "@tanstack/react-form";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { FormField } from "#/components/form";
+import { SaveBar, Section } from "#/components/section";
 import { Input } from "#/components/ui/input";
 import type { Policy } from "#/lib/api-types";
 import { numberSchema, type PolicyPlan, planPolicySave } from "#/lib/login";
 import { policyQuery, useSavePolicy } from "#/lib/queries";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
-import { SaveBar, Section } from "#/routes/console/-components/section";
 import { useCan } from "#/routes/console/route";
 
 export function usePolicy() {

@@ -1,5 +1,4 @@
 import {
-	queryOptions,
 	useMutation,
 	useQuery,
 	useQueryClient,
@@ -9,6 +8,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { createColumnHelper } from "@tanstack/react-table";
 import { useMemo } from "react";
 import { z } from "zod";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { DataTable, type features } from "#/components/data-table";
 import { failed } from "#/components/form";
 import { Badge } from "#/components/ui/badge";
@@ -20,10 +20,10 @@ import {
 	EmptyHeader,
 	EmptyTitle,
 } from "#/components/ui/empty";
-import type { ProviderInfo, ProviderType } from "#/lib/api-types";
+import type { ProviderInfo } from "#/lib/api-types";
 import { api } from "#/lib/console-api";
 import { disableImpact } from "#/lib/login";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
+import { invalidateProviders, providersQuery } from "#/lib/queries";
 import { type Header, useCan } from "#/routes/console/route";
 import { AddProviderSheet } from "./-components/add-provider";
 
@@ -34,12 +34,6 @@ export const Route = createFileRoute("/console/providers/")({
 	loader: ({ context: { queryClient } }) =>
 		queryClient.ensureQueryData(providersQuery),
 	component: Providers,
-});
-
-export const providersQuery = queryOptions({
-	queryKey: ["providers"],
-	queryFn: () =>
-		api<{ types: ProviderType[]; providers: ProviderInfo[] }>("/providers"),
 });
 
 // useAdd is the one 添加认证源 button, or false without the Permission.
@@ -183,7 +177,7 @@ function ProviderActions({ provider: p }: { provider: ProviderInfo }) {
 			api(`/providers/${encodeURIComponent(p.id)}${a.path}`, {
 				method: a.method,
 			}),
-		onSuccess: () => client.invalidateQueries(providersQuery),
+		onSuccess: () => invalidateProviders(client),
 		onError: (e, a) => failed(a.what)(e),
 	});
 	return (

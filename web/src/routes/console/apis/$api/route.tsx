@@ -6,8 +6,7 @@ import {
 	useParams,
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { applicationsQuery } from "#/lib/queries";
-import { apisQuery } from "#/routes/console/apis/index";
+import { apisQuery, applicationsQuery } from "#/lib/queries";
 
 // The API resource and what sits under it (its Roles' pages) share the
 // crumb and the check that it exists.

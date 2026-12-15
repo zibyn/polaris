@@ -1,6 +1,4 @@
-import { revalidateLogic, useForm } from "@tanstack/react-form";
 import {
-	infiniteQueryOptions,
 	useQuery,
 	useSuspenseInfiniteQuery,
 	useSuspenseQuery,
@@ -19,8 +17,6 @@ import { z } from "zod";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
-import { Field, FieldError, FieldLabel } from "#/components/ui/field";
-import { Input } from "#/components/ui/input";
 import {
 	Select,
 	SelectContent,
@@ -38,10 +34,12 @@ import {
 } from "#/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { UserAvatar } from "#/components/user-avatar";
-import type { Role, RoleInfo, User } from "#/lib/api-types";
-import { api } from "#/lib/console-api";
-import { primaryIdentifier, searchSchema } from "#/lib/users";
-import { providersQuery } from "#/routes/console/providers/index";
+import { userName } from "#/components/user-name";
+import { UserSearch } from "#/components/user-search";
+import type { Role } from "#/lib/api-types";
+import { formatDate } from "#/lib/format";
+import { providersQuery, rolesQuery, usersQuery } from "#/lib/queries";
+import { primaryIdentifier } from "#/lib/users";
 import { useCan } from "#/routes/console/route";
 import { CreateUserSheet } from "./-components/create-user-form";
 import { ImportUsersSheet } from "./-components/import-users";
@@ -74,11 +72,6 @@ const search = z.object({
 	status: z.enum(statuses).default("any").catch("any"),
 });
 
-export const rolesQuery = {
-	queryKey: ["roles"],
-	queryFn: () => api<{ roles: RoleInfo[] }>("/roles"),
-};
-
 export const Route = createFileRoute("/console/users/")({
 	staticData: { useHeader: () => ({ title: "用户" }) },
 	validateSearch: search,
@@ -92,39 +85,11 @@ export const Route = createFileRoute("/console/users/")({
 	component: Users,
 });
 
-const pageSize = 50;
-
-export const usersQuery = ({
-	q,
-	api: roleAPI,
-	role,
-	provider,
-	status,
-}: z.infer<typeof search>) =>
-	infiniteQueryOptions({
-		queryKey: ["users", q, roleAPI, role, provider, status],
-		initialPageParam: 0,
-		queryFn: ({ pageParam }) =>
-			api<{ users: User[]; hasMore: boolean }>(
-				`/users?${new URLSearchParams({ q, api: roleAPI, role, provider, status, limit: `${pageSize}`, offset: `${pageParam}` })}`,
-			),
-		getNextPageParam: (last, pages) =>
-			last.hasMore ? pages.length * pageSize : undefined,
-	});
-
 // roleKey names a Role in the filter: Role keys are unique per API only.
 const roleKey = (r: Pick<Role, "api" | "key">) => `${r.api}\n${r.key}`;
 
-export const date = (s: string) => new Date(s).toLocaleString("zh-CN");
 const ago = (s: string) =>
 	formatDistanceToNow(new Date(s), { addSuffix: true, locale: zhCN });
-
-// userName shows a User by their primary Identifier; one with none falls
-// back to the first 8 characters of their ID.
-export const userName = (u: User) =>
-	primaryIdentifier(u.identifiers) ?? (
-		<span className="font-mono text-muted-foreground">{u.sub.slice(0, 8)}</span>
-	);
 
 function Users() {
 	const filters = Route.useSearch();
@@ -155,7 +120,7 @@ function Users() {
 	return (
 		<div className="flex flex-col gap-6">
 			<div className="flex flex-wrap gap-2">
-				<Search
+				<UserSearch
 					key={q}
 					q={q}
 					onSearch={(value) =>
@@ -320,7 +285,7 @@ function Users() {
 										{u.lastLoginAt ? ago(u.lastLoginAt) : "—"}
 									</TableCell>
 									<TableCell className="text-muted-foreground">
-										{date(u.createdAt)}
+										{formatDate(u.createdAt)}
 									</TableCell>
 								</TableRow>
 							))}
@@ -357,54 +322,5 @@ function Users() {
 			<CreateUserSheet open={creating} onOpenChange={setCreating} />
 			<ImportUsersSheet open={importing} onOpenChange={setImporting} />
 		</div>
-	);
-}
-
-// Search is the user search box; it searches on Enter.
-export function Search({
-	q,
-	onSearch,
-}: {
-	q: string;
-	onSearch: (q: string) => void;
-}) {
-	const form = useForm({
-		defaultValues: { q },
-		validationLogic: revalidateLogic(),
-		validators: { onDynamic: searchSchema },
-		onSubmit: ({ value }) => onSearch(value.q.trim()),
-	});
-	return (
-		<form
-			noValidate
-			className="flex-1"
-			onSubmit={(e) => {
-				e.preventDefault();
-				form.handleSubmit();
-			}}
-		>
-			<form.Field name="q">
-				{(field) => {
-					const invalid = !field.state.meta.isValid;
-					return (
-						<Field data-invalid={invalid}>
-							<FieldLabel htmlFor="user-search" className="sr-only">
-								搜索用户
-							</FieldLabel>
-							<Input
-								id="user-search"
-								type="search"
-								value={field.state.value}
-								onBlur={field.handleBlur}
-								onChange={(e) => field.handleChange(e.target.value)}
-								aria-invalid={invalid}
-								placeholder="搜索手机号、邮箱、用户名或用户 ID"
-							/>
-							{invalid && <FieldError errors={field.state.meta.errors} />}
-						</Field>
-					);
-				}}
-			</form.Field>
-		</form>
 	);
 }

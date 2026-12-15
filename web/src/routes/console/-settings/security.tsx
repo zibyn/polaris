@@ -1,26 +1,19 @@
 import {
-	queryOptions,
 	useMutation,
 	useQueryClient,
 	useSuspenseQuery,
 } from "@tanstack/react-query";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { failed } from "#/components/form";
 import { ItemList, PropRow } from "#/components/item-list";
+import { Section } from "#/components/section";
 import { Button } from "#/components/ui/button";
-import type { SigningKey } from "#/lib/api-types";
 import { api } from "#/lib/console-api";
+import { formatDate } from "#/lib/format";
 import { lastRotation, rotatedRecently } from "#/lib/login";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
-import { Section } from "#/routes/console/-components/section";
+import { invalidateSigningKeys, signingKeysQuery } from "#/lib/queries";
 import { useCan } from "#/routes/console/route";
 import { PolicyNumber } from "./policy";
-
-const date = (s: string) => new Date(s).toLocaleString("zh-CN");
-
-export const signingKeysQuery = queryOptions({
-	queryKey: ["signing-keys"],
-	queryFn: () => api<{ keys: SigningKey[] }>("/signing-keys"),
-});
 
 export function SecurityTab() {
 	return (
@@ -49,7 +42,7 @@ function SigningKeys() {
 	const list = useSuspenseQuery(signingKeysQuery).data.keys;
 	const rotate = useMutation({
 		mutationFn: () => api("/signing-keys/rotate", { method: "POST" }),
-		onSuccess: () => client.invalidateQueries(signingKeysQuery),
+		onSuccess: () => invalidateSigningKeys(client),
 		onError: failed("轮换签名密钥失败"),
 	});
 	const current = list.find((k) => k.current);
@@ -72,7 +65,7 @@ function SigningKeys() {
 						onConfirm={() => rotate.mutate()}
 					>
 						<p>
-							{rotated ? `上次轮换于 ${date(rotated)}。` : "尚未轮换。"}
+							{rotated ? `上次轮换于 ${formatDate(rotated)}。` : "尚未轮换。"}
 							新密钥将用于签发令牌，上一个密钥仍可验证已签发的令牌。更早的密钥会被删除，由它签发且未过期的令牌立即失效。
 						</p>
 						{recent && (
@@ -88,8 +81,8 @@ function SigningKeys() {
 			{current && (
 				<p className="mb-2 text-[13px] text-muted-foreground">
 					{rotated
-						? `上次轮换于 ${date(rotated)}`
-						: `尚未轮换，当前密钥创建于 ${date(current.createdAt)}`}
+						? `上次轮换于 ${formatDate(rotated)}`
+						: `尚未轮换，当前密钥创建于 ${formatDate(current.createdAt)}`}
 				</p>
 			)}
 			<ItemList>
@@ -97,7 +90,7 @@ function SigningKeys() {
 					<PropRow
 						key={k.kid}
 						label={k.current ? "当前" : "上一个"}
-						hint={`创建于 ${date(k.createdAt)}`}
+						hint={`创建于 ${formatDate(k.createdAt)}`}
 					>
 						<span className="break-all font-mono text-sm">{k.kid}</span>
 					</PropRow>

@@ -2,6 +2,7 @@ import { revalidateLogic, useForm, useStore } from "@tanstack/react-form";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { FormError, FormField } from "#/components/form";
+import { FormSheet } from "#/components/form-sheet";
 import { Button } from "#/components/ui/button";
 import { FieldSet } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
@@ -14,8 +15,8 @@ import {
 } from "#/components/ui/select";
 import type { UserDetail } from "#/lib/api-types";
 import { api } from "#/lib/console-api";
+import { invalidateUsers } from "#/lib/queries";
 import { createUserSchema, type WayIn, wayName, waysIn } from "#/lib/users";
-import { FormSheet } from "#/routes/console/-components/form-sheet";
 import { PasswordLoginNotice, usePasswordLoginOff } from "./password-login";
 
 // wayHelp is what each way in is, said under the choice.
@@ -42,7 +43,7 @@ export function CreateUserForm() {
 						: { identifier: v.identifier.trim(), password: v.password },
 			}),
 		onSuccess: async (user) => {
-			await client.invalidateQueries({ queryKey: ["users"] });
+			await invalidateUsers(client);
 			navigate({ to: "/console/users/$sub", params: { sub: user.sub } });
 		},
 	});

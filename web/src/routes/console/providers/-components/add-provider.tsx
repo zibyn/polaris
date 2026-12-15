@@ -2,6 +2,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
+import { FormSheet } from "#/components/form-sheet";
 import { Button } from "#/components/ui/button";
 import {
 	Item,
@@ -9,8 +10,7 @@ import {
 	ItemContent,
 	ItemTitle,
 } from "#/components/ui/item";
-import { FormSheet } from "#/routes/console/-components/form-sheet";
-import { providersQuery } from "#/routes/console/providers/index";
+import { providersQuery } from "#/lib/queries";
 import { ProviderForm } from "./provider-form";
 
 // Generic protocols, for self-hosted identity services like Keycloak.

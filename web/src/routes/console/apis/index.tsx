@@ -9,13 +9,14 @@ import { createColumnHelper } from "@tanstack/react-table";
 import { useState } from "react";
 import { DataTable, type features } from "#/components/data-table";
 import { FormError, FormField } from "#/components/form";
+import { FormSheet } from "#/components/form-sheet";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import type { APIDef } from "#/lib/api-types";
 import { apiSchema } from "#/lib/apis";
 import { api, apiPath } from "#/lib/console-api";
-import { FormSheet } from "#/routes/console/-components/form-sheet";
+import { apisQuery, invalidateApis } from "#/lib/queries";
 import { useCan } from "#/routes/console/route";
 
 export const Route = createFileRoute("/console/apis/")({
@@ -29,11 +30,6 @@ export const Route = createFileRoute("/console/apis/")({
 	loader: ({ context }) => context.queryClient.ensureQueryData(apisQuery),
 	component: APIs,
 });
-
-export const apisQuery = {
-	queryKey: ["apis"],
-	queryFn: () => api<{ apis: APIDef[] }>("/apis"),
-};
 
 const helper = createColumnHelper<typeof features, APIDef>();
 const columns = [
@@ -110,7 +106,7 @@ function CreateForm() {
 		mutationFn: (v: { identifier: string; name: string }) =>
 			api(apiPath(v.identifier), { method: "PUT", body: { name: v.name } }),
 		onSuccess: async (_, v) => {
-			await client.invalidateQueries(apisQuery);
+			await invalidateApis(client);
 			navigate({ to: "/console/apis/$api", params: { api: v.identifier } });
 		},
 	});

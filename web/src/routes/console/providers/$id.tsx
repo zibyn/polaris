@@ -6,9 +6,9 @@ import {
 	useParams,
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { IdLine } from "#/components/section";
 import { Badge } from "#/components/ui/badge";
-import { IdLine } from "#/routes/console/-components/section";
-import { providersQuery } from "#/routes/console/providers/index";
+import { providersQuery } from "#/lib/queries";
 import { type Header, useCan } from "#/routes/console/route";
 import { ProviderForm } from "./-components/provider-form";
 

@@ -1,7 +1,9 @@
 import { useIsMutating, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useId, useState } from "react";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { FormError } from "#/components/form";
 import { ItemList, PropRow } from "#/components/item-list";
+import { Section } from "#/components/section";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import {
 	Field,
@@ -13,8 +15,6 @@ import { Switch } from "#/components/ui/switch";
 import type { ChannelSettings, Policy } from "#/lib/api-types";
 import { hasChannel, planPolicySave } from "#/lib/login";
 import { channelsQuery, settingsKey, useSavePolicy } from "#/lib/queries";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
-import { Section } from "#/routes/console/-components/section";
 import { ChannelsLink } from "./channels";
 import { usePolicy } from "./policy";
 

@@ -1,6 +1,5 @@
 import { revalidateLogic, useForm, useStore } from "@tanstack/react-form";
 import {
-	queryOptions,
 	useMutation,
 	useQuery,
 	useQueryClient,
@@ -19,9 +18,12 @@ import {
 import { Check, ChevronRight } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { z } from "zod";
+import { BrandSection } from "#/components/brand-section";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { CopyButton } from "#/components/copy-button";
 import { FormField, failed, saved } from "#/components/form";
 import { PropRow } from "#/components/item-list";
+import { DangerZone, IdLine, SaveBar, Section } from "#/components/section";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button, buttonVariants } from "#/components/ui/button";
@@ -64,7 +66,6 @@ import { TabsContent } from "#/components/ui/tabs";
 import { Textarea } from "#/components/ui/textarea";
 import type {
 	Application,
-	ApplicationRoles,
 	LoginMethod,
 	TokenAuthMethod,
 } from "#/lib/api-types";
@@ -83,6 +84,7 @@ import {
 	webhookSchema,
 } from "#/lib/apps";
 import { api } from "#/lib/console-api";
+import { formatDate } from "#/lib/format";
 import {
 	checklist,
 	lines,
@@ -94,23 +96,17 @@ import {
 	snippet,
 } from "#/lib/onboarding";
 import {
+	apisQuery,
+	applicationRolesQuery,
 	applicationsQuery,
+	invalidateApplications,
+	invalidateRoles,
 	patchApplication,
+	providersQuery,
 	useSaveApplication,
 } from "#/lib/queries";
 import { managementAPI } from "#/lib/users";
-import { BrandSection } from "#/routes/console/-components/brand-section";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
-import {
-	DangerZone,
-	IdLine,
-	SaveBar,
-	Section,
-} from "#/routes/console/-components/section";
-import { apisQuery } from "#/routes/console/apis/index";
-import { providersQuery } from "#/routes/console/providers/index";
 import { type Header, useCan } from "#/routes/console/route";
-import { date } from "#/routes/console/users/index";
 
 // tabsFor gives an Application's tabs in order, one save each, like the
 // settings categories. An M2M Application has no login to configure but
@@ -153,13 +149,6 @@ const search = z.object({
 	// set once, by the create page: show the 接入清单 for this platform
 	onboarding: z.enum(platformKeys).optional().catch(undefined),
 });
-
-// applicationRolesQuery reads the Roles an M2M Application holds on its API.
-export const applicationRolesQuery = (clientId: string) =>
-	queryOptions({
-		queryKey: ["applications", clientId, "roles"],
-		queryFn: () => api<ApplicationRoles>(`/applications/${clientId}/roles`),
-	});
 
 export const Route = createFileRoute("/console/apps/$clientId")({
 	staticData: { crumb: ApplicationName, useHeader },
@@ -580,7 +569,7 @@ function ClientAuthn({ app, editable }: TabProps) {
 			}),
 		onSuccess: (out) => {
 			setIssued(out.secret);
-			client.invalidateQueries(applicationsQuery);
+			return invalidateApplications(client);
 		},
 		onError: failed("切换客户端认证方式失败"),
 	});
@@ -742,7 +731,7 @@ function DeleteApplication({ app }: { app: Application }) {
 			api(`/applications/${app.clientId}`, { method: "DELETE" }),
 		onSuccess: async () => {
 			await navigate({ to: "/console/apps" });
-			client.invalidateQueries(applicationsQuery);
+			await invalidateApplications(client);
 		},
 		onError: failed("删除应用失败"),
 	});
@@ -1106,7 +1095,7 @@ function AppBrand({ app, editable }: TabProps) {
 				patchApplication(client, app.clientId, (a) => ({
 					brand: { ...a.brand, logo },
 				}));
-				return client.invalidateQueries(applicationsQuery);
+				return invalidateApplications(client);
 			}}
 			save={{
 				...save,
@@ -1283,7 +1272,8 @@ function NotifyTab({ app, editable }: TabProps) {
 							<>
 								{secretSet && (
 									<p className="text-muted-foreground text-sm">
-										已设置 · 更新于 {date(app.webhookSecretUpdatedAt ?? "")}
+										已设置 · 更新于{" "}
+										{formatDate(app.webhookSecretUpdatedAt ?? "")}
 									</p>
 								)}
 								<Input
@@ -1321,12 +1311,7 @@ function RolesTab({ app }: { app: Application }) {
 				body: { roles: keys },
 			}),
 		// Role counts on the API pages change with it.
-		onSuccess: () =>
-			Promise.all([
-				client.invalidateQueries(applicationRolesQuery(app.clientId)),
-				client.invalidateQueries(apisQuery),
-				client.invalidateQueries({ queryKey: ["roles"] }),
-			]),
+		onSuccess: () => invalidateRoles(client),
 	});
 	const form = useForm({
 		defaultValues: { roles: held },

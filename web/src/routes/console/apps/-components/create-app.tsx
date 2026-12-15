@@ -8,6 +8,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 import { FormError, FormField } from "#/components/form";
+import { FormSheet } from "#/components/form-sheet";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
 import { FieldGroup } from "#/components/ui/field";
@@ -37,9 +38,7 @@ import {
 	platformKeys,
 	platforms,
 } from "#/lib/onboarding";
-import { applicationsQuery } from "#/lib/queries";
-import { FormSheet } from "#/routes/console/-components/form-sheet";
-import { apisQuery } from "#/routes/console/apis/index";
+import { apisQuery, invalidateApplications } from "#/lib/queries";
 
 // Grouped by type, since the type is the part that can't change later.
 const types = [...new Set(platformKeys.map((k) => platforms[k].type))];
@@ -152,7 +151,7 @@ function CreateForm({ platform }: { platform: Platform }) {
 			if (secret) {
 				newSecrets.set(application.clientId, secret);
 			}
-			await client.invalidateQueries(applicationsQuery);
+			await invalidateApplications(client);
 			navigate({
 				to: "/console/apps/$clientId",
 				params: { clientId: application.clientId },

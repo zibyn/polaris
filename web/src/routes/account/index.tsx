@@ -1,6 +1,5 @@
 import { revalidateLogic, useForm, useStore } from "@tanstack/react-form";
 import {
-	queryOptions,
 	useMutation,
 	useQueryClient,
 	useSuspenseQuery,
@@ -10,6 +9,7 @@ import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { encode } from "uqr";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { CopyButton } from "#/components/copy-button";
 import { FormError, FormField, failed, saved } from "#/components/form";
 import { ItemList, PropRow } from "#/components/item-list";
@@ -17,6 +17,7 @@ import {
 	EditProfileDetails,
 	ProfileDetails,
 } from "#/components/profile-details";
+import { DangerZone, Section } from "#/components/section";
 import { Star } from "#/components/star";
 import { Badge } from "#/components/ui/badge";
 import { Button, buttonVariants } from "#/components/ui/button";
@@ -66,15 +67,19 @@ import {
 	twoFactorActions,
 } from "#/lib/account";
 import { APIError, api, forget, logout } from "#/lib/account-api";
-import type {
-	AccountBrand,
-	AccountMe,
-	AccountSession,
-	Login,
-	Profile,
-	TOTPSetup,
-} from "#/lib/api-types";
+import {
+	accountBrandQuery,
+	accountLoginsQuery,
+	accountMeQuery,
+	accountPasskeysQuery,
+	accountSessionsQuery,
+	invalidateAccountMe,
+	invalidateAccountPasskeys,
+	invalidateAccountSessions,
+} from "#/lib/account-queries";
+import type { AccountMe, Profile, TOTPSetup } from "#/lib/api-types";
 import { deviceLabel } from "#/lib/device";
+import { formatDate } from "#/lib/format";
 import { loginLine } from "#/lib/logins";
 import {
 	type AssertionOptions,
@@ -85,51 +90,20 @@ import {
 	passkeySupported,
 } from "#/lib/passkey";
 import { kindName, primaryIdentifier } from "#/lib/users";
-import { meQuery } from "#/routes/account/route";
-import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
-import { DangerZone, Section } from "#/routes/console/-components/section";
 
 export const Route = createFileRoute("/account/")({
 	loader: ({ context }) =>
 		context.queryClient
-			.ensureQueryData(passkeysQuery)
+			.ensureQueryData(accountPasskeysQuery)
 			.then(() =>
 				Promise.all([
-					context.queryClient.ensureQueryData(sessionsQuery),
-					context.queryClient.ensureQueryData(loginsQuery),
-					context.queryClient.ensureQueryData(brandQuery),
+					context.queryClient.ensureQueryData(accountSessionsQuery),
+					context.queryClient.ensureQueryData(accountLoginsQuery),
+					context.queryClient.ensureQueryData(accountBrandQuery),
 				]),
 			),
 	component: Account,
 });
-
-const sessionsQuery = queryOptions({
-	queryKey: ["account", "sessions"],
-	queryFn: () => api<{ sessions: AccountSession[] }>("/sessions"),
-});
-
-const loginsQuery = queryOptions({
-	queryKey: ["account", "logins"],
-	queryFn: () => api<{ logins: Login[]; failedCount: number }>("/logins"),
-});
-
-// The Application that sent the User here, read once: the sign-in round
-// trip brings the query string back, a Provider's return does not.
-const brandQuery = queryOptions({
-	queryKey: ["account", "brand"],
-	queryFn: () =>
-		api<AccountBrand>(
-			`/brand?${new URLSearchParams({ client_id: new URLSearchParams(location.search).get("client_id") ?? "" })}`,
-		),
-	staleTime: Number.POSITIVE_INFINITY,
-});
-
-const passkeysQuery = queryOptions({
-	queryKey: ["account", "passkeys"],
-	queryFn: () => api<{ passkeys: Passkey[] }>("/passkeys"),
-});
-
-const date = (s: string) => new Date(s).toLocaleString("zh-CN");
 
 // Sensitive actions run once the User has authenticated in the last 10
 // minutes; otherwise the reauthentication dialog comes first.
@@ -137,8 +111,8 @@ type Guard = (action: () => void) => void;
 
 function Account() {
 	// The page's own data: bindings and passwords change it in place.
-	const user = useSuspenseQuery(meQuery).data;
-	const brand = useSuspenseQuery(brandQuery).data;
+	const user = useSuspenseQuery(accountMeQuery).data;
+	const brand = useSuspenseQuery(accountBrandQuery).data;
 	// On the root, so dialogs, portalled to body, take the colour too.
 	useEffect(() => {
 		const root = document.documentElement.style;
@@ -236,7 +210,7 @@ function Account() {
 										<h1>{user.nickname ?? main ?? user.sub}</h1>
 									</CardTitle>
 									<CardDescription>
-										注册于 {date(user.createdAt)}
+										注册于 {formatDate(user.createdAt)}
 									</CardDescription>
 								</div>
 							</div>
@@ -287,7 +261,7 @@ function Account() {
 				open={pending !== null}
 				onClose={() => setPending(null)}
 				onDone={async () => {
-					await queryClient.invalidateQueries(meQuery);
+					await invalidateAccountMe(queryClient);
 					const action = pending;
 					setPending(null);
 					action?.();
@@ -356,7 +330,7 @@ function Toc() {
 // email to get back in by, 两步验证, and a Passkey while the instance
 // offers them. It points at the first one missing.
 function SecuritySummary({ me }: { me: AccountMe }) {
-	const passkeys = useSuspenseQuery(passkeysQuery).data.passkeys;
+	const passkeys = useSuspenseQuery(accountPasskeysQuery).data.passkeys;
 	const checks = [
 		{
 			ok: me.identifiers.some((i) => i.kind !== "username"),
@@ -430,7 +404,7 @@ function ProfileSection({ me }: { me: AccountMe }) {
 	const [editingDetails, setEditingDetails] = useState(false);
 	const file = useRef<HTMLInputElement>(null);
 	const onSaved = async () => {
-		await queryClient.invalidateQueries(meQuery);
+		await invalidateAccountMe(queryClient);
 		saved();
 	};
 	const upload = useMutation({
@@ -549,7 +523,7 @@ function EditNickname({
 		mutationFn: (nickname: string) =>
 			api<Profile>("/profile", { method: "PATCH", body: { nickname } }),
 		onSuccess: async () => {
-			await queryClient.invalidateQueries(meQuery);
+			await invalidateAccountMe(queryClient);
 			saved();
 			onClose();
 		},
@@ -598,12 +572,12 @@ function LoginMethods({ me, guard }: { me: AccountMe; guard: Guard }) {
 	const unbind = useMutation({
 		mutationFn: (kind: string) =>
 			api(`/identifiers/${kind}`, { method: "DELETE" }),
-		onSuccess: () => queryClient.invalidateQueries(meQuery),
+		onSuccess: () => invalidateAccountMe(queryClient),
 		onError: failed("解绑失败"),
 	});
 	const unbindProvider = useMutation({
 		mutationFn: (id: string) => api(`/providers/${id}`, { method: "DELETE" }),
-		onSuccess: () => queryClient.invalidateQueries(meQuery),
+		onSuccess: () => invalidateAccountMe(queryClient),
 		onError: failed("解绑失败"),
 	});
 	const bindProvider = useMutation({
@@ -659,7 +633,7 @@ function LoginMethods({ me, guard }: { me: AccountMe; guard: Guard }) {
 					<PropRow
 						key={x.provider}
 						label={x.name}
-						hint={`${date(x.boundAt)}${x.enabled ? "" : " · 已停用"}`}
+						hint={`${formatDate(x.boundAt)}${x.enabled ? "" : " · 已停用"}`}
 						actions={
 							<Button
 								variant="ghost"
@@ -724,7 +698,7 @@ function BindIdentifier({
 		mutationFn: (v: { value: string; code: string }) =>
 			api(`/identifiers/${kind}`, { method: "PUT", body: v }),
 		onSuccess: async () => {
-			await queryClient.invalidateQueries(meQuery);
+			await invalidateAccountMe(queryClient);
 			saved();
 			onClose();
 		},
@@ -813,7 +787,7 @@ function Security({ me, guard }: { me: AccountMe; guard: Guard }) {
 	const [editing, setEditing] = useState(false);
 	const remove = useMutation({
 		mutationFn: () => api("/password", { method: "DELETE" }),
-		onSuccess: () => queryClient.invalidateQueries(meQuery),
+		onSuccess: () => invalidateAccountMe(queryClient),
 		onError: failed("删除密码失败"),
 	});
 	return (
@@ -863,7 +837,7 @@ function Security({ me, guard }: { me: AccountMe; guard: Guard }) {
 // system dialog; renaming is anyone's business, deleting a guarded one.
 function Passkeys({ me, guard }: { me: AccountMe; guard: Guard }) {
 	const queryClient = useQueryClient();
-	const { passkeys } = useSuspenseQuery(passkeysQuery).data;
+	const { passkeys } = useSuspenseQuery(accountPasskeysQuery).data;
 	const [renaming, setRenaming] = useState<Passkey | null>(null);
 	const [deleting, setDeleting] = useState<Passkey | null>(null);
 	const add = useMutation({
@@ -878,10 +852,7 @@ function Passkeys({ me, guard }: { me: AccountMe; guard: Guard }) {
 			});
 		},
 		onSuccess: async () => {
-			await Promise.all([
-				queryClient.invalidateQueries(passkeysQuery),
-				queryClient.invalidateQueries(meQuery),
-			]);
+			await invalidateAccountPasskeys(queryClient);
 			saved();
 		},
 		onError: failed("添加 Passkey 失败"),
@@ -889,10 +860,7 @@ function Passkeys({ me, guard }: { me: AccountMe; guard: Guard }) {
 	const remove = useMutation({
 		mutationFn: (id: string) => api(`/passkeys/${id}`, { method: "DELETE" }),
 		onSuccess: async () => {
-			await Promise.all([
-				queryClient.invalidateQueries(passkeysQuery),
-				queryClient.invalidateQueries(meQuery),
-			]);
+			await invalidateAccountPasskeys(queryClient);
 		},
 		onError: failed("删除 Passkey 失败"),
 	});
@@ -903,8 +871,8 @@ function Passkeys({ me, guard }: { me: AccountMe; guard: Guard }) {
 				<PropRow
 					key={p.id}
 					label={i === 0 && "Passkey"}
-					hint={`添加于 ${date(p.createdAt)} · ${
-						p.lastUsedAt ? `最后使用 ${date(p.lastUsedAt)}` : "尚未使用"
+					hint={`添加于 ${formatDate(p.createdAt)} · ${
+						p.lastUsedAt ? `最后使用 ${formatDate(p.lastUsedAt)}` : "尚未使用"
 					}`}
 					actions={
 						<>
@@ -984,7 +952,7 @@ function RenamePasskey({
 		mutationFn: (name: string) =>
 			api(`/passkeys/${passkey.id}`, { method: "PATCH", body: { name } }),
 		onSuccess: async () => {
-			await queryClient.invalidateQueries(passkeysQuery);
+			await invalidateAccountPasskeys(queryClient);
 			saved();
 			onClose();
 		},
@@ -1046,13 +1014,13 @@ function TwoFactor({ me, guard }: { me: AccountMe; guard: Guard }) {
 			api<{ recoveryCodes: string[] }>("/2fa", { method: "POST" }),
 		onSuccess: async (r) => {
 			setCodes(r.recoveryCodes);
-			await queryClient.invalidateQueries(meQuery);
+			await invalidateAccountMe(queryClient);
 		},
 		onError: failed("开启两步验证失败"),
 	});
 	const removeTOTP = useMutation({
 		mutationFn: () => api("/2fa/totp", { method: "DELETE" }),
-		onSuccess: () => queryClient.invalidateQueries(meQuery),
+		onSuccess: () => invalidateAccountMe(queryClient),
 		onError: failed("移除验证器失败"),
 	});
 	const regenerate = useMutation({
@@ -1062,13 +1030,13 @@ function TwoFactor({ me, guard }: { me: AccountMe; guard: Guard }) {
 			}),
 		onSuccess: async (r) => {
 			setCodes(r.recoveryCodes);
-			await queryClient.invalidateQueries(meQuery);
+			await invalidateAccountMe(queryClient);
 		},
 		onError: failed("重新生成恢复码失败"),
 	});
 	const disable = useMutation({
 		mutationFn: () => api("/2fa", { method: "DELETE" }),
-		onSuccess: () => queryClient.invalidateQueries(meQuery),
+		onSuccess: () => invalidateAccountMe(queryClient),
 		onError: failed("关闭两步验证失败"),
 	});
 	const { enabled, recoveryCodesLeft, factors } = me.twoFactor;
@@ -1211,7 +1179,7 @@ function CodeFactor({
 	const change = useMutation({
 		mutationFn: () =>
 			api(`/2fa/identifiers/${kind}`, { method: added ? "DELETE" : "PUT" }),
-		onSuccess: () => queryClient.invalidateQueries(meQuery),
+		onSuccess: () => invalidateAccountMe(queryClient),
 		onError: failed(added ? `移除${name}失败` : `添加${name}失败`),
 	});
 	const run = () => {
@@ -1281,7 +1249,7 @@ function EnableTwoFactor({
 				body: { code },
 			}),
 		onSuccess: async (r) => {
-			await queryClient.invalidateQueries(meQuery);
+			await invalidateAccountMe(queryClient);
 			onEnabled(r.recoveryCodes);
 		},
 	});
@@ -1415,7 +1383,7 @@ function SetPassword({ onClose }: { onClose: () => void }) {
 		mutationFn: (password: string) =>
 			api("/password", { method: "PUT", body: { password } }),
 		onSuccess: async () => {
-			await queryClient.invalidateQueries(meQuery);
+			await invalidateAccountMe(queryClient);
 			saved();
 			onClose();
 		},
@@ -1466,10 +1434,10 @@ function SetPassword({ onClose }: { onClose: () => void }) {
 
 function Sessions() {
 	const queryClient = useQueryClient();
-	const { sessions } = useSuspenseQuery(sessionsQuery).data;
+	const { sessions } = useSuspenseQuery(accountSessionsQuery).data;
 	const end = useMutation({
 		mutationFn: (id: string) => api(`/sessions/${id}`, { method: "DELETE" }),
-		onSuccess: () => queryClient.invalidateQueries(sessionsQuery),
+		onSuccess: () => invalidateAccountSessions(queryClient),
 		onError: failed("下线失败"),
 	});
 	// The one action for a lost device: this browser stays signed in.
@@ -1479,7 +1447,7 @@ function Sessions() {
 			Promise.all(
 				others.map((s) => api(`/sessions/${s.id}`, { method: "DELETE" })),
 			),
-		onSettled: () => queryClient.invalidateQueries(sessionsQuery),
+		onSettled: () => invalidateAccountSessions(queryClient),
 		onSuccess: () => toast.success("其他设备已下线"),
 		onError: failed("下线失败"),
 	});
@@ -1521,8 +1489,8 @@ function Sessions() {
 							<ItemDescription className="text-[13px]">
 								{[
 									s.ip,
-									`登录于 ${date(s.authTime)}`,
-									`最近活动 ${date(s.lastSeenAt)}`,
+									`登录于 ${formatDate(s.authTime)}`,
+									`最近活动 ${formatDate(s.lastSeenAt)}`,
 								]
 									.filter(Boolean)
 									.join(" · ")}
@@ -1550,7 +1518,7 @@ function Sessions() {
 // RecentLogins is the User's own login history: no actions per row, only a
 // pointer to the password and to signing other devices out.
 function RecentLogins() {
-	const { logins, failedCount } = useSuspenseQuery(loginsQuery).data;
+	const { logins, failedCount } = useSuspenseQuery(accountLoginsQuery).data;
 	return (
 		<Section
 			id="logins"
@@ -1585,7 +1553,7 @@ function RecentLogins() {
 										</Badge>
 									</ItemTitle>
 									<ItemDescription className="text-[13px]">
-										{`${date(l.at)} · ${line.device}`}
+										{`${formatDate(l.at)} · ${line.device}`}
 									</ItemDescription>
 								</ItemContent>
 							</Item>

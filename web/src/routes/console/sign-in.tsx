@@ -15,11 +15,10 @@ import { Checkbox } from "#/components/ui/checkbox";
 import { Input } from "#/components/ui/input";
 import { TabsContent } from "#/components/ui/tabs";
 import { hasChannel, identifierLabel } from "#/lib/login";
-import { channelsQuery, policyQuery } from "#/lib/queries";
+import { channelsQuery, policyQuery, providersQuery } from "#/lib/queries";
 import { BrandTab } from "./-settings/brand";
 import { LoginTab } from "./-settings/login";
 import { TermsTab } from "./-settings/terms";
-import { providersQuery } from "./providers/index";
 
 const defaults = { tab: "login" } as const;
 const search = z.object({
