@@ -298,6 +298,116 @@ class PolarisTest {
     assertEquals(PolarisException.UNSUPPORTED_STEP, assertFailsWith<PolarisException> { auth.signInWithPassword("alice", "pw", "") }.error)
   }
 
+  // An admin-created 待激活 account: the initial password is not enough, the
+  // App must set the User's own first (ADR 0016).
+  @Test
+  fun pendingAccountAsksForAPasswordStep() = runTest {
+    server.handlers["/v1/auth/challenge"] = { form ->
+      when {
+        form["username"] == "alice" -> json(insufficient("s1", "password"), HttpStatusCode.Forbidden)
+        else -> error("unexpected $form")
+      }
+    }
+    val auth = server.auth()
+
+    val step = assertIs<SignInStep.PasswordRequired>(auth.signInWithPassword("alice", "initial-password", termsVersion = "2026-01"))
+    assertEquals("s1", step.session.id)
+  }
+
+  @Test
+  fun setPasswordContinuesOnTheSameSessionWithoutPow() = runTest {
+    server.handlers["/v1/auth/challenge"] = { form ->
+      when {
+        form["username"] == "alice" -> json(insufficient("s1", "password"), HttpStatusCode.Forbidden)
+        form["auth_session"] == "s1" && form["password"] == "her-own-password" -> json("""{"authorization_code":"c1"}""")
+        else -> error("unexpected $form")
+      }
+    }
+    val auth = server.auth()
+
+    val step = assertIs<SignInStep.PasswordRequired>(auth.signInWithPassword("alice", "initial-password", termsVersion = "2026-01"))
+    assertEquals(SignInStep.SignedIn, auth.setPassword(step.session, "her-own-password"))
+
+    val challenges = server.forms.filter { it.first == "/v1/auth/challenge" }.map { it.second }
+    assertEquals("alice", challenges[0]["username"])
+    assertEquals("her-own-password", challenges[1]["password"])
+    assertEquals("s1", challenges[1]["auth_session"])
+    assertEquals("2026-01", challenges[1]["terms_version"])
+    assertNull(challenges[1]["altcha"])
+    assertEquals(1, server.calls("/altcha/challenge"))
+    assertEquals("at1", auth.accessToken())
+  }
+
+  @Test
+  fun setPasswordRefusedKeepsTheSessionForAnotherTry() = runTest {
+    server.handlers["/v1/auth/challenge"] = { form ->
+      when {
+        form["username"] == "alice" -> json(insufficient("s1", "password"), HttpStatusCode.Forbidden)
+        form["auth_session"] != "s1" -> error("unexpected $form")
+        form["password"] == "short" ->
+          json("""{"error":"invalid_request","error_description":"密码至少 8 位","auth_session":"s1"}""", HttpStatusCode.BadRequest)
+        form["password"] == "her-own-password" -> json(insufficient("s1", "totp"), HttpStatusCode.Forbidden)
+        else -> error("unexpected $form")
+      }
+    }
+    val auth = server.auth()
+
+    val step = assertIs<SignInStep.PasswordRequired>(auth.signInWithPassword("alice", "initial-password", termsVersion = ""))
+    val wrong = assertFailsWith<PolarisException> { auth.setPassword(step.session, "short") }
+    assertEquals("invalid_request", wrong.error)
+    assertEquals("密码至少 8 位", wrong.description)
+    val next = assertIs<SignInStep.TotpRequired>(auth.setPassword(step.session, "her-own-password"))
+    assertEquals("s1", next.session.id)
+  }
+
+  // A 待激活 account has no token with which to call /v1/auth/delete: it
+  // deletes itself on the sign-in it is stuck in, and the server answers
+  // access_denied because there is nothing left to continue with.
+  @Test
+  fun deletePendingAccountTreatsAccessDeniedAsDeletedAndClearsLocalTokens() = runTest {
+    server.store.value = stored()
+    server.handlers["/v1/auth/challenge"] = { form ->
+      when {
+        form["username"] == "alice" -> json(insufficient("s1", "password"), HttpStatusCode.Forbidden)
+        form["auth_session"] == "s1" && form["delete"] == "true" ->
+          json("""{"error":"access_denied","error_description":"账号已注销,请重新登录"}""", HttpStatusCode.BadRequest)
+        else -> error("unexpected $form")
+      }
+    }
+    val auth = server.auth()
+
+    val step = assertIs<SignInStep.PasswordRequired>(auth.signInWithPassword("alice", "initial-password", termsVersion = ""))
+    auth.deletePendingAccount(step.session)
+
+    assertNull(server.store.value)
+    assertNull(auth.tokens())
+    val (_, deleted) = server.forms.filter { it.first == "/v1/auth/challenge" }.last()
+    assertEquals("s1", deleted["auth_session"])
+    assertNull(deleted["altcha"])
+    assertEquals(1, server.calls("/altcha/challenge"))
+  }
+
+  @Test
+  fun deletePendingAccountThrowsOtherErrorsAndKeepsLocalTokens() = runTest {
+    server.store.value = stored()
+    server.handlers["/v1/auth/challenge"] = { form ->
+      when {
+        form["username"] == "alice" -> json(insufficient("s1", "password"), HttpStatusCode.Forbidden)
+        form["auth_session"] == "s1" && form["delete"] == "true" ->
+          json("""{"error":"invalid_request","error_description":"最后一个所有者不能注销"}""", HttpStatusCode.BadRequest)
+        else -> error("unexpected $form")
+      }
+    }
+    val auth = server.auth()
+
+    val step = assertIs<SignInStep.PasswordRequired>(auth.signInWithPassword("alice", "initial-password", termsVersion = ""))
+    val e = assertFailsWith<PolarisException> { auth.deletePendingAccount(step.session) }
+    assertEquals("invalid_request", e.error)
+    assertEquals("最后一个所有者不能注销", e.description)
+    assertNotNull(server.store.value)
+    assertNotNull(auth.tokens())
+  }
+
   @Test
   fun codeSignInBindsAPhoneWhenAsked() = runTest {
     server.handlers["/v1/auth/challenge"] = { form ->

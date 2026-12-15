@@ -154,6 +154,8 @@ public sealed interface SignInStep {
   public class CodeSent(public val session: AuthSession) : SignInStep
   /** The instance wants a phone number the User has not bound: [Polaris.sendCode] to one with this session. */
   public class PhoneRequired(public val session: AuthSession) : SignInStep
+  /** The account is 待激活: set the User's own password with [Polaris.setPassword], or delete it with [Polaris.deletePendingAccount]. */
+  public class PasswordRequired(public val session: AuthSession) : SignInStep
   /** The User has 两步验证 on: ask for a code from their authenticator ([Polaris.verifyTotp]) or a 恢复码 ([Polaris.verifyRecoveryCode]). */
   public class TotpRequired(public val session: AuthSession) : SignInStep
   /** The User does 两步验证 with a Passkey: [Polaris.verifyPasskey], or a 恢复码 ([Polaris.verifyRecoveryCode]). */
@@ -279,6 +281,16 @@ public class Polaris(
   @Throws(Exception::class)
   public suspend fun verifyCode(session: AuthSession, code: String): SignInStep =
     challenge(session, session.termsVersion) { append("code", code) }
+
+  /**
+   * Sets the User's own password after [SignInStep.PasswordRequired], on the
+   * same [session] and with no proof of work. Polaris activates the account
+   * and carries on with the next step or signs the User in. A password it
+   * refuses throws `invalid_request` and keeps [session].
+   */
+  @Throws(Exception::class)
+  public suspend fun setPassword(session: AuthSession, password: String): SignInStep =
+    challenge(session, session.termsVersion) { append("password", password) }
 
   /** Enters a code from the User's authenticator, after [SignInStep.TotpRequired]. */
   @Throws(Exception::class)
@@ -460,6 +472,7 @@ public class Polaris(
         return when (e.next) {
           "code" -> SignInStep.CodeSent(next)
           "phone" -> SignInStep.PhoneRequired(next)
+          "password" -> SignInStep.PasswordRequired(next)
           "two_factor" -> {
             // methods values this SDK does not know are ignored (docs/sdk-behavior.md).
             val known = e.methods.mapNotNull { m -> TwoFactorMethod.entries.find { it.wire == m } }.distinct()
@@ -567,6 +580,31 @@ public class Polaris(
         }
         else -> decode<Unit>(r)
       }
+    }
+  }
+
+  /**
+   * Deletes a 待激活 User's account after [SignInStep.PasswordRequired]. The
+   * account has no token to call [deleteAccount] with, so it is deleted on
+   * [session] itself. Polaris answers `access_denied`, which means the
+   * account is gone: local tokens are cleared. Any other error is thrown.
+   */
+  @Throws(Exception::class)
+  public suspend fun deletePendingAccount(session: AuthSession) {
+    mutex.withLock {
+      val r = http.submitForm("$issuer/v1/auth/challenge", Parameters.build {
+        append("client_id", clientId(session.account))
+        append("terms_version", session.termsVersion)
+        append("auth_session", session.id)
+        append("delete", "true")
+      })
+      if (!r.status.isSuccess()) {
+        val body = r.bodyAsText()
+        val e = runCatching { json.decodeFromString<ErrorResponse>(body) }.getOrNull()
+        if (e?.error != "access_denied") throw errorOf(r, body)
+      }
+      save(null)
+      account = null
     }
   }
 
