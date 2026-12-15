@@ -1,7 +1,6 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
 import { Fingerprint } from "lucide-react";
-import { z } from "zod";
 import { Star } from "#/components/star";
 import { Button } from "#/components/ui/button";
 import {
@@ -14,19 +13,23 @@ import {
 import { Checkbox } from "#/components/ui/checkbox";
 import { Input } from "#/components/ui/input";
 import { TabsContent } from "#/components/ui/tabs";
-import { hasChannel, identifierLabel } from "#/lib/login";
+import { identifierLabel } from "#/lib/labels";
+import { hasChannel } from "#/lib/login";
 import { channelsQuery, policyQuery, providersQuery } from "#/lib/queries";
+import { tabSearch } from "#/lib/tabs";
 import { BrandTab } from "./-settings/brand";
 import { LoginTab } from "./-settings/login";
 import { TermsTab } from "./-settings/terms";
 
-const defaults = { tab: "login" } as const;
-const search = z.object({
-	tab: z
-		.enum(["login", "brand", "terms"])
-		.default(defaults.tab)
-		.catch(defaults.tab),
-});
+const tabKeys = ["login", "brand", "terms"] as const;
+const tabLabels: Record<(typeof tabKeys)[number], string> = {
+	login: "登录方式",
+	brand: "品牌",
+	terms: "用户协议",
+};
+const tabs = tabKeys.map((key) => [key, tabLabels[key]] as const);
+const defaults = { tab: tabKeys[0] } as const;
+const search = tabSearch(tabKeys);
 
 // 登录体验 is what every Application's hosted pages show by default: the
 // ways to sign in, the brand, and the terms the User agrees to.
@@ -35,11 +38,7 @@ export const Route = createFileRoute("/console/sign-in")({
 		useHeader: () => ({
 			title: "登录体验",
 			description: "所有应用的托管登录页默认使用这里的配置。",
-			tabs: [
-				["login", "登录方式"],
-				["brand", "品牌"],
-				["terms", "用户协议"],
-			],
+			tabs,
 		}),
 	},
 	validateSearch: search,

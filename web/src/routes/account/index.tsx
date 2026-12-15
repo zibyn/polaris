@@ -17,7 +17,9 @@ import {
 	EditProfileDetails,
 	ProfileDetails,
 } from "#/components/profile-details";
+import { ProfileNicknameDialog } from "#/components/profile-nickname-dialog";
 import { DangerZone, Section } from "#/components/section";
+import { SessionList } from "#/components/session-list";
 import { Star } from "#/components/star";
 import { Badge } from "#/components/ui/badge";
 import { Button, buttonVariants } from "#/components/ui/button";
@@ -39,7 +41,6 @@ import { FieldGroup } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import {
 	Item,
-	ItemActions,
 	ItemContent,
 	ItemDescription,
 	ItemTitle,
@@ -51,7 +52,6 @@ import {
 	deleteSchema,
 	lastCodeFactorNote,
 	lastPasskeyNote,
-	nicknameSchema,
 	otherFactors,
 	passkeyNameSchema,
 	passwordSchema,
@@ -78,8 +78,9 @@ import {
 	invalidateAccountSessions,
 } from "#/lib/account-queries";
 import type { AccountMe, Profile, TOTPSetup } from "#/lib/api-types";
-import { deviceLabel } from "#/lib/device";
+import { saveFile } from "#/lib/download";
 import { formatDate } from "#/lib/format";
+import { kindName } from "#/lib/labels";
 import { loginLine } from "#/lib/logins";
 import {
 	type AssertionOptions,
@@ -89,7 +90,7 @@ import {
 	type Passkey,
 	passkeySupported,
 } from "#/lib/passkey";
-import { kindName, primaryIdentifier } from "#/lib/users";
+import { primaryIdentifier } from "#/lib/users";
 
 export const Route = createFileRoute("/account/")({
 	loader: ({ context }) =>
@@ -387,15 +388,6 @@ const toProvider = (id: string, action: "bind" | "reauth") =>
 		(r) => location.assign(r.url),
 	);
 
-// saveFile hands the browser a file to download.
-function saveFile(name: string, blob: Blob) {
-	const a = document.createElement("a");
-	a.href = URL.createObjectURL(blob);
-	a.download = name;
-	a.click();
-	URL.revokeObjectURL(a.href);
-}
-
 // ProfileSection is the 用户资料 every Application shows: the nickname, the
 // avatar and the details. None is a sensitive action.
 function ProfileSection({ me }: { me: AccountMe }) {
@@ -494,8 +486,12 @@ function ProfileSection({ me }: { me: AccountMe }) {
 				</PropRow>
 			</ItemList>
 			{editing && (
-				<EditNickname
+				<ProfileNicknameDialog
 					nickname={me.nickname ?? ""}
+					save={(nickname) =>
+						api<Profile>("/profile", { method: "PATCH", body: { nickname } })
+					}
+					onSaved={() => invalidateAccountMe(queryClient)}
 					onClose={() => setEditing(false)}
 				/>
 			)}
@@ -508,61 +504,6 @@ function ProfileSection({ me }: { me: AccountMe }) {
 				/>
 			)}
 		</Section>
-	);
-}
-
-function EditNickname({
-	nickname,
-	onClose,
-}: {
-	nickname: string;
-	onClose: () => void;
-}) {
-	const queryClient = useQueryClient();
-	const save = useMutation({
-		mutationFn: (nickname: string) =>
-			api<Profile>("/profile", { method: "PATCH", body: { nickname } }),
-		onSuccess: async () => {
-			await invalidateAccountMe(queryClient);
-			saved();
-			onClose();
-		},
-	});
-	const form = useForm({
-		defaultValues: { nickname },
-		validationLogic: revalidateLogic(),
-		validators: { onDynamic: nicknameSchema },
-		onSubmit: ({ value }) => save.mutate(value.nickname.trim()),
-	});
-	return (
-		<Dialog open onOpenChange={(open) => !open && onClose()}>
-			<DialogContent>
-				<DialogTitle>修改昵称</DialogTitle>
-				<DialogDescription>留空即清除昵称。</DialogDescription>
-				<form
-					noValidate
-					className="space-y-3"
-					onSubmit={(e) => {
-						e.preventDefault();
-						form.handleSubmit();
-					}}
-				>
-					<form.Field name="nickname">
-						{(field) => (
-							<FormField field={field} label="昵称">
-								{(control) => <Input {...control} maxLength={64} />}
-							</FormField>
-						)}
-					</form.Field>
-					<FormError error={save.error} />
-					<div className="flex justify-end">
-						<Button type="submit" disabled={save.isPending}>
-							保存
-						</Button>
-					</div>
-				</form>
-			</DialogContent>
-		</Dialog>
 	);
 }
 
@@ -1477,40 +1418,11 @@ function Sessions() {
 				)
 			}
 		>
-			<ItemList>
-				{sessions.map((s) => (
-					<Item key={s.id} size="sm">
-						<ItemContent className="min-w-0">
-							<ItemTitle className="flex-wrap gap-y-1 font-normal">
-								{deviceLabel(s.userAgent)} · {s.application}
-								{s.current && <Badge>本设备</Badge>}
-								{!s.active && <Badge variant="secondary">已结束</Badge>}
-							</ItemTitle>
-							<ItemDescription className="text-[13px]">
-								{[
-									s.ip,
-									`登录于 ${formatDate(s.authTime)}`,
-									`最近活动 ${formatDate(s.lastSeenAt)}`,
-								]
-									.filter(Boolean)
-									.join(" · ")}
-							</ItemDescription>
-						</ItemContent>
-						{s.active && !s.current && (
-							<ItemActions>
-								<Button
-									variant="ghost"
-									size="sm"
-									disabled={end.isPending}
-									onClick={() => end.mutate(s.id)}
-								>
-									下线
-								</Button>
-							</ItemActions>
-						)}
-					</Item>
-				))}
-			</ItemList>
+			<SessionList
+				sessions={sessions}
+				onEnd={(id) => end.mutate(id)}
+				ending={end.isPending}
+			/>
 		</Section>
 	);
 }

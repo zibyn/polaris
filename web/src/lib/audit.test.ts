@@ -457,7 +457,7 @@ test("every event reads as a sentence", () => {
 				...alice,
 				detail: { client_id: "SHOP", amr: ["fed"] },
 			},
-			"用户 a@x.com 用外部账号登录了 星选商城",
+			"用户 a@x.com 用外部登录登录了 星选商城",
 		],
 		[
 			{

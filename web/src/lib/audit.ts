@@ -4,7 +4,8 @@
 import { z } from "zod";
 import type { AuditEvent, Identifier } from "./api-types.ts";
 import catalog from "./audit-events.json" with { type: "json" };
-import { kindName, query } from "./users.ts";
+import { amrLabel, kindName, loginFailure } from "./labels.ts";
+import { query } from "./users.ts";
 
 // Part is a piece of a sentence: plain text, or a User or Application
 // that links to its page, or a raw ID in monospace when there is no name.
@@ -83,24 +84,6 @@ export function actor(ev: AuditEvent, names: Names): Part[] {
 	}
 	return ev.byUser ? [{ text: ev.byUser, user: by }] : someone(by);
 }
-
-// amrName is how a login proved the User, by its first amr value.
-const amrName: Record<string, string> = {
-	pwd: "密码",
-	sms: "验证码",
-	otp: "验证码",
-	hwk: " Passkey ",
-	swk: " Passkey ",
-	fed: "外部账号",
-};
-
-// failedName is what a login.failed got wrong, by its method.
-const failedName: Record<string, string> = {
-	password: "密码错误",
-	code: "验证码错误",
-	totp: "两步验证码错误",
-	recovery_code: "恢复码错误",
-};
 
 // describe is the event as one sentence, with the doer left out (they
 // have their own column). title holds what only belongs in a hover.
@@ -318,7 +301,9 @@ export function describe(
 			return { parts: ["轮换了令牌签名密钥"] };
 		case "login.succeeded": {
 			const amr = Array.isArray(d.amr) ? (d.amr as string[]) : [];
-			const how = amrName[amr[0]] ?? "";
+			const name = amrLabel(amr[0] ?? "");
+			// A Latin name (Passkey) needs a space on both sides in the sentence.
+			const how = /^[A-Za-z]/.test(name) ? ` ${name} ` : name;
 			return {
 				parts: [...user, ` 用${how}登录了 `, app(names, str("client_id"))],
 				title: whereFrom(),
@@ -330,7 +315,7 @@ export function describe(
 					...user,
 					" 登录 ",
 					app(names, str("client_id")),
-					` 失败：${failedName[str("method")] ?? str("method")}`,
+					` 失败：${loginFailure(str("method"))}`,
 				],
 				title: whereFrom(),
 			};

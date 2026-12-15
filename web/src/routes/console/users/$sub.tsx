@@ -25,7 +25,9 @@ import {
 	EditProfileDetails,
 	ProfileDetails,
 } from "#/components/profile-details";
+import { ProfileNicknameDialog } from "#/components/profile-nickname-dialog";
 import { IdLine, Section } from "#/components/section";
+import { SessionList } from "#/components/session-list";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -67,12 +69,11 @@ import {
 } from "#/components/ui/select";
 import { TabsContent } from "#/components/ui/tabs";
 import { UserAvatar } from "#/components/user-avatar";
-import { nicknameSchema } from "#/lib/account";
 import type { Identifier, RoleInfo, UserDetail } from "#/lib/api-types";
 import { granted, toggled } from "#/lib/apis";
 import { APIError, api } from "#/lib/console-api";
-import { deviceLabel } from "#/lib/device";
 import { formatDate } from "#/lib/format";
+import { kindName } from "#/lib/labels";
 import {
 	apisQuery,
 	applicationsQuery,
@@ -84,25 +85,23 @@ import {
 	userQuery,
 	userSessionsQuery,
 } from "#/lib/queries";
-import {
-	identifierKinds,
-	kindName,
-	managementAPI,
-	primaryIdentifier,
-} from "#/lib/users";
+import { tabSearch } from "#/lib/tabs";
+import { identifierKinds, managementAPI, primaryIdentifier } from "#/lib/users";
 import { type Header, useCan } from "#/routes/console/route";
 import {
 	PasswordLoginNotice,
 	usePasswordLoginOff,
 } from "./-components/password-login";
 
-const defaults = { tab: "profile" } as const;
-const search = z.object({
-	tab: z
-		.enum(["profile", "security", "roles"])
-		.default(defaults.tab)
-		.catch(defaults.tab),
-});
+const tabKeys = ["profile", "security", "roles"] as const;
+const tabLabels: Record<(typeof tabKeys)[number], string> = {
+	profile: "资料",
+	security: "登录与安全",
+	roles: "角色",
+};
+const tabs = tabKeys.map((key) => [key, tabLabels[key]] as const);
+const defaults = { tab: tabKeys[0] } as const;
+const search = tabSearch(tabKeys);
 
 export const Route = createFileRoute("/console/users/$sub")({
 	staticData: { crumb: UserName, useHeader },
@@ -188,11 +187,7 @@ function useHeader(): Header | null {
 		// 待激活 is what an admin needs told: the account signs in, but no
 		// token comes of it until the User sets a password of their own.
 		description: u.pending && "用户设置密码前，登录后无法获取令牌。",
-		tabs: [
-			["profile", "资料"],
-			["security", "登录与安全"],
-			["roles", "角色"],
-		],
+		tabs,
 		actions: (
 			<>
 				{can("audit:read") && (
@@ -361,9 +356,17 @@ function UserPage() {
 					/>
 				)}
 				{renaming && (
-					<EditNickname
-						sub={u.sub}
-						current={u.nickname ?? ""}
+					<ProfileNicknameDialog
+						nickname={u.nickname ?? ""}
+						save={(nickname) =>
+							api(`/users/${encodeURIComponent(u.sub)}/profile`, {
+								method: "PATCH",
+								body: { nickname },
+							})
+						}
+						onSaved={async () => {
+							await invalidateUser(client, u.sub);
+						}}
 						onClose={() => setRenaming(false)}
 					/>
 				)}
@@ -592,71 +595,6 @@ function ChangeIdentifier({
 							)}
 						</form.Field>
 					</FieldGroup>
-					<FormError error={save.error} />
-					<div className="flex justify-end gap-2">
-						<Button type="button" variant="outline" onClick={onClose}>
-							取消
-						</Button>
-						<Button type="submit" disabled={save.isPending}>
-							保存
-						</Button>
-					</div>
-				</form>
-			</DialogContent>
-		</Dialog>
-	);
-}
-
-function EditNickname({
-	sub,
-	current,
-	onClose,
-}: {
-	sub: string;
-	current: string;
-	onClose: () => void;
-}) {
-	const client = useQueryClient();
-	const save = useMutation({
-		mutationFn: (nickname: string) =>
-			api(`/users/${encodeURIComponent(sub)}/profile`, {
-				method: "PATCH",
-				body: { nickname },
-			}),
-		onSuccess: async () => {
-			await invalidateUser(client, sub);
-			saved();
-			onClose();
-		},
-	});
-	const form = useForm({
-		defaultValues: { nickname: current },
-		validationLogic: revalidateLogic(),
-		validators: { onDynamic: nicknameSchema },
-		onSubmit: ({ value }) => save.mutate(value.nickname.trim()),
-	});
-	return (
-		<Dialog open onOpenChange={(open) => !open && onClose()}>
-			<DialogContent>
-				<DialogTitle>修改昵称</DialogTitle>
-				<DialogDescription>留空即清除昵称。</DialogDescription>
-				<form
-					noValidate
-					className="space-y-3"
-					onSubmit={(e) => {
-						e.preventDefault();
-						form.handleSubmit();
-					}}
-				>
-					<form.Field name="nickname">
-						{(field) => (
-							<FormField field={field} label="昵称">
-								{(control) => (
-									<Input {...control} autoComplete="off" maxLength={64} />
-								)}
-							</FormField>
-						)}
-					</form.Field>
 					<FormError error={save.error} />
 					<div className="flex justify-end gap-2">
 						<Button type="button" variant="outline" onClick={onClose}>
@@ -912,37 +850,11 @@ function Sessions({ sub, writable }: { sub: string; writable: boolean }) {
 				)
 			}
 		>
-			<ItemList>
-				{list.map((s) => (
-					<Item key={s.id} size="sm">
-						<ItemContent className="min-w-0">
-							<ItemTitle className="font-normal">{`${deviceLabel(s.userAgent)} · ${s.application}`}</ItemTitle>
-							<ItemDescription className="text-[13px]">
-								{[
-									s.ip,
-									s.active
-										? `活跃于 ${formatDate(s.lastSeenAt)}`
-										: `已结束 ${formatDate(s.endedAt ?? s.expiresAt)}`,
-								]
-									.filter(Boolean)
-									.join(" · ")}
-							</ItemDescription>
-						</ItemContent>
-						{writable && s.active && (
-							<ItemActions>
-								<Button
-									size="sm"
-									variant="ghost"
-									disabled={end.isPending}
-									onClick={() => end.mutate(s.id)}
-								>
-									下线
-								</Button>
-							</ItemActions>
-						)}
-					</Item>
-				))}
-			</ItemList>
+			<SessionList
+				sessions={list}
+				onEnd={writable ? (id) => end.mutate(id) : undefined}
+				ending={end.isPending}
+			/>
 			{active.length === 0 && (
 				<Empty className={list.length > 0 ? "mt-3 border" : "border"}>
 					<EmptyHeader>

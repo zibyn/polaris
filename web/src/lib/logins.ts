@@ -2,25 +2,7 @@
 // normalizes method; this only translates it.
 import type { Login } from "./api-types.ts";
 import { deviceLabel } from "./device.ts";
-
-const signedInWith: Record<string, string> = {
-	password: "密码",
-	code: "验证码",
-	passkey: "Passkey",
-	provider: "外部登录",
-};
-
-const failedAt: Record<string, string> = {
-	password: "密码错误",
-	code: "验证码错误",
-	totp: "两步验证码错误",
-	recovery_code: "恢复码错误",
-};
-
-const lockedAt: Record<string, string> = {
-	password: "密码",
-	totp: "两步验证",
-};
+import { loginFailure, loginLocked, loginMethodLabel } from "./labels.ts";
 
 const time = (s: string) =>
 	new Date(s).toLocaleTimeString("zh-CN", {
@@ -40,17 +22,16 @@ export function loginLine(l: Login): {
 		case "succeeded":
 			return {
 				result: "成功",
-				what:
-					(signedInWith[method] ?? method) + (l.twoFactor ? " + 两步验证" : ""),
+				what: loginMethodLabel(method) + (l.twoFactor ? " + 两步验证" : ""),
 				device,
 			};
 		case "failed":
-			return { result: "失败", what: failedAt[method] ?? method, device };
+			return { result: "失败", what: loginFailure(method), device };
 		case "locked":
 			return {
 				result: "已锁定",
 				what:
-					(lockedAt[method] ?? "") +
+					loginLocked(method) +
 					(l.lockedUntil
 						? `多次失败后已锁定到 ${time(l.lockedUntil)}`
 						: "多次失败后已锁定"),

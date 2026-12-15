@@ -6,6 +6,7 @@ import type {
 	ApplicationSettings,
 } from "./api-types.ts";
 import { lines } from "./onboarding.ts";
+import { name as nameField } from "./validation.ts";
 
 // onlyBuiltin reports whether the list holds nothing but built-in
 // Applications, which counts as empty (docs/spec/consoles.md「空状态」).
@@ -41,11 +42,7 @@ export const accountAPI = "urn:polaris:account-api";
 export const m2mAPIs = <T extends { identifier: string }>(apis: T[]): T[] =>
 	apis.filter((a) => a.identifier !== accountAPI);
 
-export const appName = z
-	.string()
-	.trim()
-	.min(1, "请输入名称。")
-	.max(64, "名称不能超过 64 个字符。");
+export const appName = nameField();
 
 // basicSchema checks the 基本信息 section.
 export const basicSchema = z.object({

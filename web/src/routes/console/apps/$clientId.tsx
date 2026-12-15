@@ -64,11 +64,7 @@ import { Slider } from "#/components/ui/slider";
 import { Switch } from "#/components/ui/switch";
 import { TabsContent } from "#/components/ui/tabs";
 import { Textarea } from "#/components/ui/textarea";
-import type {
-	Application,
-	LoginMethod,
-	TokenAuthMethod,
-} from "#/lib/api-types";
+import type { Application, TokenAuthMethod } from "#/lib/api-types";
 import {
 	androidApps,
 	androidLines,
@@ -85,6 +81,7 @@ import {
 } from "#/lib/apps";
 import { api } from "#/lib/console-api";
 import { formatDate } from "#/lib/format";
+import { appLoginMethods } from "#/lib/labels";
 import {
 	checklist,
 	lines,
@@ -105,47 +102,52 @@ import {
 	providersQuery,
 	useSaveApplication,
 } from "#/lib/queries";
+import { tabSearch } from "#/lib/tabs";
 import { managementAPI } from "#/lib/users";
 import { type Header, useCan } from "#/routes/console/route";
 
+const tabKeys = [
+	"basic",
+	"credentials",
+	"login",
+	"roles",
+	"methods",
+	"brand",
+	"native",
+	"webhook",
+] as const;
+type TabKey = (typeof tabKeys)[number];
+const tabLabels: Record<TabKey, string> = {
+	basic: "基本",
+	credentials: "凭据",
+	login: "登录",
+	roles: "角色",
+	methods: "登录方式",
+	brand: "品牌",
+	native: "原生 App",
+	webhook: "通知",
+};
 // tabsFor gives an Application's tabs in order, one save each, like the
 // settings categories. An M2M Application has no login to configure but
 // carries Roles; the built-in ones always follow the instance's login
 // methods and brand.
-const tabsFor = (app: Application) => {
-	const login = app.type !== "m2m";
-	const own = login && !app.builtin;
-	return (
-		[
-			["basic", "基本", true],
-			["credentials", "凭据", app.type !== "public"],
-			["login", "登录", login],
-			["roles", "角色", !login],
-			["methods", "登录方式", own],
-			["brand", "品牌", own],
-			["native", "原生 App", app.type === "public"],
-			["webhook", "通知", true],
-		] as const
-	)
-		.filter((t) => t[2])
-		.map(([key, label]) => [key, label] as const);
+const tabShown: Record<TabKey, (app: Application) => boolean> = {
+	basic: () => true,
+	credentials: (app) => app.type !== "public",
+	login: (app) => app.type !== "m2m",
+	roles: (app) => app.type === "m2m",
+	methods: (app) => app.type !== "m2m" && !app.builtin,
+	brand: (app) => app.type !== "m2m" && !app.builtin,
+	native: (app) => app.type === "public",
+	webhook: () => true,
 };
+const tabsFor = (app: Application) =>
+	tabKeys
+		.filter((key) => tabShown[key](app))
+		.map((key) => [key, tabLabels[key]] as const);
 
-const defaults = { tab: "basic" } as const;
-const search = z.object({
-	tab: z
-		.enum([
-			"basic",
-			"credentials",
-			"login",
-			"roles",
-			"methods",
-			"brand",
-			"native",
-			"webhook",
-		])
-		.default(defaults.tab)
-		.catch(defaults.tab),
+const defaults = { tab: tabKeys[0] } as const;
+const search = tabSearch(tabKeys).extend({
 	// set once, by the create page: show the 接入清单 for this platform
 	onboarding: z.enum(platformKeys).optional().catch(undefined),
 });
@@ -955,13 +957,6 @@ function LoginTab({ app, editable }: TabProps) {
 	);
 }
 
-const methodNames: [LoginMethod, string][] = [
-	["sms", "短信验证码"],
-	["email", "邮箱验证码"],
-	["password", "密码"],
-	["passkey", "Passkey"],
-];
-
 // LoginMethods is the 登录方式 section: follow the instance, or only the
 // ones ticked, as far as the instance has them on (ADR 0027). The built-in
 // Applications always follow, so they don't show it.
@@ -1027,7 +1022,7 @@ function LoginMethods({ app, editable }: TabProps) {
 					<form.Field name="methods">
 						{(field) => (
 							<div className="flex flex-wrap gap-x-4 gap-y-2">
-								{methodNames.map(([key, name]) => (
+								{appLoginMethods.map(([key, name]) => (
 									<Label key={key} className="font-normal">
 										<Checkbox
 											disabled={!editable}

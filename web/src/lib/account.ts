@@ -2,19 +2,11 @@
 // (internal/identity). Pure TypeScript: tested with node --test.
 import { z } from "zod";
 import type { FactorFacts, TwoFactorFacts } from "./api-types.ts";
-
-const phone = z
-	.string()
-	.refine(
-		(v) => /^(?:\+?86)?1[3-9]\d{9}$/.test(v.replace(/[\s-]/g, "")),
-		"请输入 +86 手机号",
-	);
-
-const email = z
-	.string()
-	.trim()
-	.max(254, "请输入有效的邮箱")
-	.regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, "请输入有效的邮箱");
+import {
+	email as emailField,
+	password as passwordField,
+	phone as phoneField,
+} from "./validation.ts";
 
 const code = z
 	.string()
@@ -24,12 +16,15 @@ const code = z
 // bindSchema checks a new phone number or email, and its code once sent.
 export const bindSchema = (kind: "phone" | "email", sent: boolean) =>
 	z.object({
-		value: kind === "phone" ? phone : email,
+		value:
+			kind === "phone"
+				? phoneField("请输入 +86 手机号")
+				: emailField("请输入有效的邮箱"),
 		code: sent ? code : z.string(),
 	});
 
 export const passwordSchema = z.object({
-	password: z.string().refine((v) => [...v].length >= 8, "密码至少 8 位"),
+	password: passwordField("密码至少 8 位"),
 });
 
 const totp = z

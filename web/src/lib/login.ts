@@ -7,6 +7,11 @@ import type {
 	Policy,
 	SigningKey,
 } from "./api-types.ts";
+import {
+	email as emailField,
+	name as nameField,
+	phone as phoneField,
+} from "./validation.ts";
 
 // hasChannel reports whether codes can go out to a phone or an email:
 // 必须绑定手机号 needs SMS, and code login needs its kind's channel.
@@ -105,11 +110,8 @@ export const testSchema = (kind: ChannelSettings["kind"]) =>
 	z.object({
 		to:
 			kind === "email"
-				? z.email("请输入有效的邮箱。")
-				: z
-						.string()
-						.trim()
-						.regex(/^\+?\d{5,15}$/, "请输入有效的手机号，如 +8613800001111。"),
+				? emailField("请输入有效的邮箱。")
+				: phoneField("请输入有效的手机号，如 +8613800001111。"),
 	});
 
 // smsLocked: SMS stays on while 必须绑定手机号 needs it; stopping it would
@@ -183,11 +185,7 @@ export const providerSchema = (
 						"Provider ID 只能用小写字母、数字和 -，以字母或数字开头，最多 32 位。",
 					)
 			: z.string(),
-		name: z
-			.string()
-			.trim()
-			.min(1, "请输入名称。")
-			.max(64, "名称不能超过 64 个字符。"),
+		name: nameField(),
 		config: channelSchema(fields, secrets),
 	});
 
@@ -196,24 +194,3 @@ export const disableImpact = (p: { bound: number; onlyLoginPath: number }) =>
 	p.bound
 		? `已有 ${p.bound} 个用户绑定，其中 ${p.onlyLoginPath} 个没有其他登录方式，停用后将无法登录。`
 		: "暂无用户绑定。";
-
-// identifierLabel is what the hosted page's first step asks for, as
-// internal/login/login.go builds it: the code kinds with a Channel, then
-// 用户名 when password login is on. The 登录体验 preview shows it.
-export const identifierLabel = (
-	kinds: readonly ("phone" | "email")[],
-	passwordOn: boolean,
-) => {
-	const codes =
-		kinds.length === 2
-			? "手机号或邮箱"
-			: kinds[0] === "phone"
-				? "手机号"
-				: kinds[0] === "email"
-					? "邮箱"
-					: "";
-	if (!passwordOn) {
-		return codes;
-	}
-	return codes ? `${codes.replace("或", "、")}或用户名` : "用户名";
-};

@@ -13,21 +13,7 @@ import {
 	useRouteContext,
 	useSearch,
 } from "@tanstack/react-router";
-import {
-	AppWindow,
-	BookOpen,
-	ChevronsUpDown,
-	KeyRound,
-	LayoutDashboard,
-	LockKeyhole,
-	LogIn,
-	type LucideIcon,
-	MessageSquareText,
-	ScrollText,
-	Server,
-	ShieldCheck,
-	Users,
-} from "lucide-react";
+import { BookOpen, ChevronsUpDown } from "lucide-react";
 import {
 	type ComponentType,
 	Fragment,
@@ -78,7 +64,12 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { UserAvatar } from "#/components/user-avatar";
 import { APIError, logout } from "#/lib/console-api";
-import { navItems, navSections, needsTwoFactor } from "#/lib/nav";
+import {
+	navItems,
+	navPermissions,
+	navSections,
+	needsTwoFactor,
+} from "#/lib/nav";
 import { meQuery } from "#/lib/queries";
 import { GlobalSearch } from "./-components/global-search";
 
@@ -178,27 +169,13 @@ declare module "@tanstack/react-router" {
 	}
 }
 
-const icons: Record<string, LucideIcon> = {
-	"/console": LayoutDashboard,
-	"/console/apps": AppWindow,
-	"/console/apis": Server,
-	"/console/sign-in": LogIn,
-	"/console/providers": KeyRound,
-	"/console/channels": MessageSquareText,
-	"/console/users": Users,
-	"/console/roles": ShieldCheck,
-	"/console/audit": ScrollText,
-	"/console/security": LockKeyhole,
-};
-
 // Every item names its pages, whatever the admin may open.
-const all = ["users:read", "applications:read", "audit:read", "config:read"];
-const allSections = navSections(all);
+const allSections = navSections(navPermissions);
 
 // useNavItem is the sidebar item the current page sits under.
 function useNavItem() {
 	const path = useLocation({ select: (l) => l.pathname.replace(/\/$/, "") });
-	return navItems(all)
+	return navItems(navPermissions)
 		.filter((g) => path === g.to || path.startsWith(`${g.to}/`))
 		.at(-1);
 }
@@ -373,7 +350,7 @@ function Nav() {
 						{s.title && <SidebarGroupLabel>{s.title}</SidebarGroupLabel>}
 						<SidebarMenu>
 							{s.items.map((g) => {
-								const Icon = icons[g.to];
+								const Icon = g.icon;
 								return (
 									<SidebarMenuItem key={g.to}>
 										<SidebarMenuButton

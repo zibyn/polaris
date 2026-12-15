@@ -1,6 +1,7 @@
 // User list and detail logic. Pure TypeScript: tested with node --test.
 import { z } from "zod";
 import type { Identifier } from "./api-types.ts";
+import { password as passwordField } from "./validation.ts";
 
 export const managementAPI = "urn:polaris:management-api";
 
@@ -10,13 +11,6 @@ export const identifierKinds: Identifier["kind"][] = [
 	"email",
 	"username",
 ];
-
-// kindName is what each kind of Identifier is called.
-export const kindName: Record<Identifier["kind"], string> = {
-	phone: "手机号",
-	email: "邮箱",
-	username: "用户名",
-};
 
 // primaryIdentifier is the Identifier a User is shown by.
 export const primaryIdentifier = (identifiers: Identifier[]) =>
@@ -56,7 +50,14 @@ export const createUserSchema = z
 		way: z.enum(waysIn),
 		password: z.string(),
 	})
-	.refine((v) => v.way !== "password" || v.password.length >= 8, {
-		path: ["password"],
-		message: "密码至少 8 位。",
+	.superRefine((v, ctx) => {
+		if (v.way !== "password") return;
+		const parsed = passwordField("密码至少 8 位。").safeParse(v.password);
+		if (!parsed.success) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["password"],
+				message: parsed.error.issues[0].message,
+			});
+		}
 	});

@@ -13,14 +13,15 @@ import {
 } from "#/components/ui/field";
 import { Switch } from "#/components/ui/switch";
 import type { ChannelSettings, Policy } from "#/lib/api-types";
+import { identifierChannel, kindName } from "#/lib/labels";
 import { hasChannel, planPolicySave } from "#/lib/login";
 import { channelsQuery, settingsKey, useSavePolicy } from "#/lib/queries";
 import { ChannelsLink } from "./channels";
 import { usePolicy } from "./policy";
 
 const codeKinds = [
-	{ kind: "phone", label: "手机号", channel: "短信" },
-	{ kind: "email", label: "邮箱", channel: "邮件" },
+	{ kind: "phone", label: kindName.phone, channel: identifierChannel.phone },
+	{ kind: "email", label: kindName.email, channel: identifierChannel.email },
 ] as const;
 
 export function LoginTab() {

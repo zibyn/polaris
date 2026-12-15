@@ -27,6 +27,7 @@ import {
 import type { ChannelPlugin, ChannelSettings } from "#/lib/api-types";
 import { api } from "#/lib/console-api";
 import { formatDate } from "#/lib/format";
+import { identifierChannel } from "#/lib/labels";
 import { channelSchema, smsLocked, testSchema } from "#/lib/login";
 import { channelsQuery, invalidateChannels } from "#/lib/queries";
 import { useCan } from "#/routes/console/route";
@@ -45,13 +46,13 @@ export function ChannelsLink({
 const kinds = [
 	{
 		kind: "phone",
-		label: "短信",
+		label: identifierChannel.phone,
 		placeholder: "+8613800001111",
 		lose: "用户无法使用手机号验证码登录，也无法绑定手机号。",
 	},
 	{
 		kind: "email",
-		label: "邮件",
+		label: identifierChannel.email,
 		placeholder: "you@example.com",
 		lose: "用户无法使用邮箱验证码登录。",
 	},
