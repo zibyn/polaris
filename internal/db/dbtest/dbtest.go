@@ -64,7 +64,7 @@ func dbName(name string) string {
 	return strings.ToValidUTF8(name[:54], "") + "_" + hex.EncodeToString(sum[:4])
 }
 
-// Relapse recomputes sessions.lapses_at the way the Session queries set it
-// (see CreateSession), for a test that moved last_seen_at or auth_time by
-// hand.
-const Relapse = "UPDATE sessions SET lapses_at = LEAST(last_seen_at + idle_timeout, auth_time + max_lifetime)"
+// Relapse recomputes sessions.lapses_at the way oidcstore/session.LapsesAt
+// sets it, for a test that moved last_seen_at or auth_time by hand. It stays
+// a query string so table tests can run it as any other Session write.
+const Relapse = "UPDATE sessions SET lapses_at = CASE WHEN last_seen_at + idle_timeout < auth_time + max_lifetime THEN last_seen_at + idle_timeout ELSE auth_time + max_lifetime END"

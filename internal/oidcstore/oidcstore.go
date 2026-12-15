@@ -20,6 +20,7 @@ import (
 	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
+	sessionstore "github.com/zibyn/polaris/internal/oidcstore/session"
 )
 
 // AccessTokenTTL is the lifetime of every access token Polaris issues. JTI
@@ -29,6 +30,7 @@ const AccessTokenTTL = 10 * time.Minute
 
 // Store implements the go-oidc storage interfaces.
 type Store struct {
+	pool    *pgxpool.Pool
 	q       *sqlc.Queries
 	keyring *crypt.Keyring
 	// Scopes every Application may request, space-separated.
@@ -70,9 +72,18 @@ func SessionDefaults(browser bool) (idleSecs, maxSecs int32) {
 func (s *Store) CreateSession(ctx context.Context, idHash []byte, clientID, sub string, authTime time.Time, amr []string, method string) (sqlc.CreateSessionRow, error) {
 	ip, ua := Device(ctx)
 	idle, maxLife := SessionDefaults(idHash != nil)
+	timeouts, err := s.q.SessionTimeouts(ctx, sqlc.SessionTimeoutsParams{
+		ClientID: clientID, DefaultIdleSecs: idle, DefaultMaxSecs: maxLife,
+	})
+	if err != nil {
+		return sqlc.CreateSessionRow{}, err
+	}
+	now := timeouts.Now.Time
+	lapses := SessionLapsesAt(authTime, now, sessionstore.Secs(timeouts.IdleSecs), sessionstore.Secs(timeouts.MaxSecs))
 	return s.q.CreateSession(ctx, sqlc.CreateSessionParams{
-		ID: rand.Text(), IDHash: idHash, ClientID: clientID, UserID: sub, AuthTime: pgtype.Timestamptz{Time: authTime, Valid: true},
-		Amr: amr, LoginMethod: method, Ip: ip, UserAgent: ua, DefaultIdleSecs: idle, DefaultMaxSecs: maxLife,
+		ID: rand.Text(), IDHash: idHash, ClientID: clientID, UserID: sub,
+		AuthTime: ts(authTime), Now: ts(now), Amr: amr, LoginMethod: method, Ip: ip, UserAgent: ua,
+		IdleSecs: timeouts.IdleSecs, MaxSecs: timeouts.MaxSecs, LapsesAt: ts(lapses),
 	})
 }
 
@@ -88,7 +99,7 @@ const graceKey = "polaris.grace"
 var errReused = goidc.NewError(goidc.ErrorCodeInvalidGrant, "refresh token reused")
 
 func New(pool *pgxpool.Pool, keyring *crypt.Keyring) *Store {
-	return &Store{q: sqlc.New(pool), keyring: keyring, GrantTTL: time.Hour, JTITTL: AccessTokenTTL + time.Minute}
+	return &Store{pool: pool, q: sqlc.New(pool), keyring: keyring, GrantTTL: time.Hour, JTITTL: AccessTokenTTL + time.Minute}
 }
 
 // errJTIReplayed answers a jti seen before; go-oidc maps it to the error code
@@ -228,11 +239,25 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) error {
 	if err != nil {
 		return err
 	}
+	session, _ := g.Store[SessionKey].(string)
 	if g.PreviousRefreshToken != "" {
+		if session == "" {
+			id, err := s.q.GrantSessionID(ctx, g.ID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if id.Valid {
+				session = id.String
+			}
+		}
+		now, lapses, err := sessionstore.TouchTiming(ctx, s.q, session)
+		if err != nil {
+			return err
+		}
 		ip, ua := Device(ctx)
 		n, err := s.q.RotateRefreshToken(ctx, sqlc.RotateRefreshTokenParams{
 			ID: g.ID, OldHash: hash(g.PreviousRefreshToken), NewHash: hash(g.RefreshToken),
-			ExpiresAt: s.grantExpiry(g), Sealed: sealed, Ip: ip, UserAgent: ua,
+			ExpiresAt: s.grantExpiry(g), Sealed: sealed, Now: ts(now), LapsesAt: ts(lapses), Ip: ip, UserAgent: ua,
 		})
 		if err != nil {
 			return err
@@ -243,17 +268,14 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) error {
 			n, err = s.q.GraceRotateRefreshToken(ctx, sqlc.GraceRotateRefreshTokenParams{
 				OldHash: hash(g.PreviousRefreshToken), GraceSecs: int32(GraceWindow.Seconds()),
 				NewHash: hash(g.RefreshToken), ExpiresAt: s.grantExpiry(g), Sealed: sealed,
-				Ip: ip, UserAgent: ua,
+				Now: ts(now), LapsesAt: ts(lapses), Ip: ip, UserAgent: ua,
 			})
 			if err != nil {
 				return err
 			}
 		}
 		if n == 0 {
-			if err := s.q.EndReusedRefreshToken(ctx, sqlc.EndReusedRefreshTokenParams{
-				Hash:       hash(g.PreviousRefreshToken),
-				DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0,
-			}); err != nil {
+			if err := EndReusedRefreshToken(ctx, s.pool, hash(g.PreviousRefreshToken), rand.Text(), "logout", 0); err != nil {
 				return err
 			}
 			return errReused
@@ -262,29 +284,52 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) error {
 	}
 	if g.RevokedAt != 0 && grace {
 		// Revoking a spent token ends the Session, grace window or not.
-		return s.q.EndReusedRefreshToken(ctx, sqlc.EndReusedRefreshTokenParams{
-			Hash:       hash(g.RefreshToken),
-			DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0,
-		})
+		return EndReusedRefreshToken(ctx, s.pool, hash(g.RefreshToken), rand.Text(), "logout", 0)
 	}
-	session, _ := g.Store[SessionKey].(string)
 	code := g.AuthCode
 	if g.RevokedAt != 0 {
 		code = "" // a revoked grant's code finds nothing; auth_code_spent guards the rest
 	}
-	return s.q.SaveGrant(ctx, sqlc.SaveGrantParams{
-		ID:               g.ID,
-		ClientID:         g.ClientID,
-		AuthCodeHash:     hash(code),
-		RefreshTokenHash: hash(g.RefreshToken),
-		ExpiresAt:        s.grantExpiry(g),
-		SessionID:        pgtype.Text{String: session, Valid: session != ""},
-		Sealed:           sealed,
-		AuthCodeSpent:    false,
-		Revoked:          g.RevokedAt != 0,
-		DeliveryID:       rand.Text(),
-		DeliveryKind:     "logout",
-		DeliveryAttempts: 0,
+	deliveryID := rand.Text()
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		saved, err := q.SaveGrant(ctx, sqlc.SaveGrantParams{
+			ID:               g.ID,
+			ClientID:         g.ClientID,
+			AuthCodeHash:     hash(code),
+			RefreshTokenHash: hash(g.RefreshToken),
+			ExpiresAt:        s.grantExpiry(g),
+			SessionID:        pgtype.Text{String: session, Valid: session != ""},
+			Sealed:           sealed,
+			AuthCodeSpent:    false,
+		})
+		if err != nil {
+			return err
+		}
+		if g.RevokedAt == 0 {
+			return nil
+		}
+		if session == "" && saved.Valid {
+			session = saved.String
+		}
+		if session == "" {
+			return nil
+		}
+		st, err := sessionstore.StateByID(ctx, q, session)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !st.App {
+			return nil
+		}
+		_, err = sessionstore.End(ctx, q, []sessionstore.State{st}, sessionstore.EndOptions{
+			DeliveryID: deliveryID, DeliverySep: ":", DeliveryKind: "logout", DeliveryAttempts: 0,
+			DirectClients: []string{g.ClientID},
+		})
+		return err
 	})
 }
 
@@ -297,13 +342,32 @@ func (s *Store) grantExpiry(g *goidc.Grant) pgtype.Timestamptz {
 }
 
 func (s *Store) Grant(ctx context.Context, id string) (*goidc.Grant, error) {
-	return s.openGrant(s.q.Grant(ctx, id))
+	row, err := s.q.Grant(ctx, id)
+	if err == nil {
+		live, lerr := sessionstore.LiveByID(ctx, s.q, row.SessionID)
+		if lerr != nil {
+			return nil, lerr
+		}
+		if !live {
+			err = pgx.ErrNoRows
+		}
+	}
+	return s.openGrant(row, err)
 }
 
 // GrantByAuthCode spends the code as it reads it. A code already spent
 // comes back marked consumed, so go-oidc rejects it and revokes the grant.
 func (s *Store) GrantByAuthCode(ctx context.Context, code string) (*goidc.Grant, error) {
 	row, err := s.q.GrantByAuthCodeHash(ctx, hash(code))
+	if err == nil {
+		live, lerr := sessionstore.LiveByID(ctx, s.q, row.SessionID)
+		if lerr != nil {
+			return nil, lerr
+		}
+		if !live {
+			err = pgx.ErrNoRows
+		}
+	}
 	g, err := s.openGrant(sqlc.OidcGrant{ID: row.ID, Sealed: row.Sealed}, err)
 	if err == nil && row.Reused && g.AuthCodeConsumedAt == 0 {
 		// shortcut: the winner hasn't saved yet, and its later SaveGrant overwrites
@@ -320,7 +384,17 @@ func (s *Store) GrantByAuthCode(ctx context.Context, code string) (*goidc.Grant,
 // last gets a grace window: its grant comes back as if the token were still
 // current, and SaveGrant rotates it from the actual current one (ADR 0019).
 func (s *Store) GrantByRefreshToken(ctx context.Context, token string) (*goidc.Grant, error) {
-	g, err := s.openGrant(s.q.GrantByRefreshTokenHash(ctx, hash(token)))
+	row, err := s.q.GrantByRefreshTokenHash(ctx, hash(token))
+	if err == nil {
+		live, lerr := sessionstore.LiveByID(ctx, s.q, row.SessionID)
+		if lerr != nil {
+			return nil, lerr
+		}
+		if !live {
+			err = pgx.ErrNoRows
+		}
+	}
+	g, err := s.openGrant(row, err)
 	if !errors.Is(err, goidc.ErrNotFound) {
 		return g, err
 	}
@@ -341,10 +415,7 @@ func (s *Store) GrantByRefreshToken(ctx context.Context, token string) (*goidc.G
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
-	if err := s.q.EndReusedRefreshToken(ctx, sqlc.EndReusedRefreshTokenParams{
-		Hash:       hash(token),
-		DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0,
-	}); err != nil {
+	if err := EndReusedRefreshToken(ctx, s.pool, hash(token), rand.Text(), "logout", 0); err != nil {
 		return nil, err
 	}
 	return nil, goidc.ErrNotFound

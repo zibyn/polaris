@@ -9,7 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/oidcstore"
 )
 
 type Session struct {
@@ -49,7 +49,8 @@ func (s *Service) sessions(ctx context.Context) ([]Session, error) {
 	for _, r := range rows {
 		sess := Session{
 			ID: r.ID, Kind: "browser", Application: r.ApplicationName, AuthTime: r.AuthTime.Time, AMR: r.Amr,
-			LastSeenAt: r.LastSeenAt.Time, IP: r.Ip.String, UserAgent: r.UserAgent.String, Active: r.Active, Current: r.ID == c.session,
+			LastSeenAt: r.LastSeenAt.Time, IP: r.Ip.String, UserAgent: r.UserAgent.String,
+			Active: oidcstore.SessionLive(r.EndedAt, r.ExpiresAt.Time, r.Now.Time), Current: r.ID == c.session,
 		}
 		if r.App {
 			sess.Kind = "app"
@@ -66,7 +67,7 @@ func (s *Service) endSession(ctx context.Context, in *struct {
 	ID string `path:"id"`
 }) (*struct{}, error) {
 	sub := callerOf(ctx).sub
-	n, err := s.q.EndUserSession(ctx, sqlc.EndUserSessionParams{ID: in.ID, UserID: sub, ByID: sub, ByType: "user",
+	n, err := oidcstore.EndUserSession(ctx, s.pool, oidcstore.EndUserSessionParams{ID: in.ID, UserID: sub, ByID: sub, ByType: "user",
 		DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0})
 	if err == nil && n == 0 {
 		err = huma.Error404NotFound("no such live Session")

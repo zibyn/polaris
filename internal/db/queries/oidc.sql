@@ -7,12 +7,10 @@ INSERT INTO applications (client_id, name, type, secret_hash, redirect_uris, pos
 VALUES (@client_id, @name, @type, @secret_hash, @redirect_uris, @post_logout_redirect_uris, @default_api, @backchannel_logout_uri,
         @builtin, @refresh_tokens, @require_role, @token_auth_method, @jwks);
 
--- name: SaveGrant :exec
--- Revoking the refresh token of an App Session ends the Session: the chain
--- is the Session, and a logout token goes to each Application it issued
--- tokens to — this one too, though issued has not landed yet in this
--- statement's snapshot. The Session remembers the Application, for
--- Back-Channel Logout.
+-- name: SaveGrant :one
+-- Records the grant and the Application its Session issued tokens to; a
+-- revoked grant's Session is ended by the session helper in the same
+-- transaction.
 WITH g AS (
     INSERT INTO oidc_grants (id, auth_code_hash, refresh_token_hash, expires_at, session_id, sealed, auth_code_spent)
     VALUES (@id, @auth_code_hash, @refresh_token_hash, @expires_at, @session_id, @sealed, @auth_code_spent)
@@ -26,18 +24,11 @@ WITH g AS (
     INSERT INTO session_applications (session_id, client_id)
     SELECT g.session_id, @client_id FROM g WHERE g.session_id IS NOT NULL
     ON CONFLICT DO NOTHING
-), ended AS (
-    UPDATE sessions SET ended_at = now()
-    WHERE @revoked::boolean AND sessions.id_hash IS NULL AND sessions.ended_at IS NULL
-      AND sessions.id = (SELECT g.session_id FROM g)
-    RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 )
-INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
-SELECT @delivery_id::text || ':' || e.id || ':' || a.client_id, a.client_id, @delivery_kind::text, @delivery_attempts::int,
-       jsonb_build_object('sub', e.user_id, 'sid', e.id)
-FROM ended e JOIN applications a
-  ON a.client_id = @client_id OR a.client_id IN (SELECT sa.client_id FROM session_applications sa WHERE sa.session_id = e.id)
-WHERE e.live AND a.backchannel_logout_uri IS NOT NULL;
+SELECT g.session_id FROM g;
+
+-- name: GrantSessionID :one
+SELECT session_id FROM oidc_grants WHERE oidc_grants.id = @id;
 
 -- name: RotateRefreshToken :execrows
 -- Swaps the refresh token only if old_hash is still the current one, keeps
@@ -48,33 +39,23 @@ WITH g AS (
     WHERE oidc_grants.id = @id AND oidc_grants.refresh_token_hash = @old_hash
     RETURNING oidc_grants.id, oidc_grants.session_id
 ), touched AS (
-    UPDATE sessions SET last_seen_at = now(), lapses_at = LEAST(now() + idle_timeout, auth_time + max_lifetime),
+    UPDATE sessions SET last_seen_at = sqlc.arg(now)::timestamptz, lapses_at = sqlc.arg(lapses_at)::timestamptz,
         ip = sqlc.narg(ip), user_agent = sqlc.narg(user_agent)
     WHERE sessions.id = (SELECT g.session_id FROM g)
 )
 INSERT INTO oidc_spent_refresh_tokens (hash, grant_id) SELECT @old_hash, g.id FROM g;
 
--- name: EndReusedRefreshToken :exec
--- A spent refresh token came back: end its grant's Session (a grant outside
--- any Session is deleted instead), queuing its logout tokens, and audit it.
-WITH spent AS (
-    SELECT g.id, g.session_id FROM oidc_spent_refresh_tokens s JOIN oidc_grants g ON g.id = s.grant_id
-    WHERE s.hash = $1
-), ended AS (
-    UPDATE sessions SET ended_at = now()
-    WHERE sessions.id IN (SELECT spent.session_id FROM spent) AND sessions.ended_at IS NULL
-    RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
-), logout AS (
-    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
-    SELECT @delivery_id::text || ':' || e.id || ':' || a.client_id, a.client_id, @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('sub', e.user_id, 'sid', e.id)
-    FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
-    WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
-), dropped AS (
-    DELETE FROM oidc_grants WHERE oidc_grants.id IN (SELECT spent.id FROM spent WHERE spent.session_id IS NULL)
-)
+-- name: SpentRefreshGrant :one
+SELECT g.id AS grant_id, g.session_id
+FROM oidc_spent_refresh_tokens s JOIN oidc_grants g ON g.id = s.grant_id
+WHERE s.hash = @hash;
+
+-- name: DeleteGrant :exec
+DELETE FROM oidc_grants WHERE oidc_grants.id = @id;
+
+-- name: AuditRefreshTokenReused :exec
 INSERT INTO audit_log (event, sub, detail)
-SELECT 'refresh_token.reused', ended.user_id, jsonb_build_object('session', ended.id) FROM ended;
+VALUES ('refresh_token.reused', @sub, jsonb_build_object('session', @session_id::text));
 
 -- name: GraceRefreshToken :one
 -- The grant of a spent refresh token still in its grace window: the token
@@ -101,7 +82,7 @@ WITH spent AS (
     FROM cur WHERE oidc_grants.id = cur.id
     RETURNING oidc_grants.id, oidc_grants.session_id, cur.refresh_token_hash AS old_hash
 ), touched AS (
-    UPDATE sessions SET last_seen_at = now(), lapses_at = LEAST(now() + idle_timeout, auth_time + max_lifetime),
+    UPDATE sessions SET last_seen_at = sqlc.arg(now)::timestamptz, lapses_at = sqlc.arg(lapses_at)::timestamptz,
         ip = sqlc.narg(ip), user_agent = sqlc.narg(user_agent)
     WHERE sessions.id = (SELECT g.session_id FROM g)
     RETURNING sessions.id, sessions.user_id
@@ -112,12 +93,9 @@ WITH spent AS (
 INSERT INTO oidc_spent_refresh_tokens (hash, grant_id) SELECT g.old_hash, g.id FROM g;
 
 -- name: Grant :one
--- The Session check is a correlated EXISTS: OR with IN (SELECT ...) plans as
--- a hashed SubPlan that reads every live Session.
+-- The Session's liveness is checked in Go (oidcstore.SessionLive).
 SELECT * FROM oidc_grants
-WHERE oidc_grants.id = $1 AND (expires_at IS NULL OR expires_at > now())
-  AND (session_id IS NULL OR EXISTS (SELECT 1 FROM sessions s
-                                    WHERE s.id = oidc_grants.session_id AND s.ended_at IS NULL AND s.lapses_at > now()));
+WHERE oidc_grants.id = $1 AND (expires_at IS NULL OR expires_at > now());
 
 -- name: GrantByAuthCodeHash :one
 -- Reading the code spends it, in one statement: of concurrent redemptions
@@ -126,18 +104,14 @@ WHERE oidc_grants.id = $1 AND (expires_at IS NULL OR expires_at > now())
 WITH prev AS (
     SELECT oidc_grants.id, oidc_grants.auth_code_spent FROM oidc_grants
     WHERE oidc_grants.auth_code_hash = $1 AND (oidc_grants.expires_at IS NULL OR oidc_grants.expires_at > now())
-      AND (oidc_grants.session_id IS NULL OR EXISTS (SELECT 1 FROM sessions s
-                                        WHERE s.id = oidc_grants.session_id AND s.ended_at IS NULL AND s.lapses_at > now()))
     FOR UPDATE
 )
 UPDATE oidc_grants g SET auth_code_spent = true FROM prev WHERE g.id = prev.id
-RETURNING g.id, g.sealed, prev.auth_code_spent AS reused;
+RETURNING g.id, g.sealed, g.session_id, prev.auth_code_spent AS reused;
 
 -- name: GrantByRefreshTokenHash :one
 SELECT * FROM oidc_grants
-WHERE refresh_token_hash = $1 AND (expires_at IS NULL OR expires_at > now())
-  AND (session_id IS NULL OR EXISTS (SELECT 1 FROM sessions s
-                                    WHERE s.id = oidc_grants.session_id AND s.ended_at IS NULL AND s.lapses_at > now()));
+WHERE refresh_token_hash = $1 AND (expires_at IS NULL OR expires_at > now());
 
 -- name: SaveAuthnSession :exec
 INSERT INTO oidc_authn_sessions (id, expires_at, data) VALUES ($1, $2, $3)

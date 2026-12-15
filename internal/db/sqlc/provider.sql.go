@@ -339,14 +339,27 @@ func (q *Queries) ListProviders(ctx context.Context) ([]ListProvidersRow, error)
 }
 
 const liveSessionUser = `-- name: LiveSessionUser :one
-SELECT s.user_id FROM sessions s WHERE s.id = $1 AND s.ended_at IS NULL AND s.lapses_at > now()
+SELECT s.user_id, s.ended_at, s.lapses_at, now()::timestamptz AS now FROM sessions s WHERE s.id = $1
 `
 
-func (q *Queries) LiveSessionUser(ctx context.Context, id string) (string, error) {
+type LiveSessionUserRow struct {
+	UserID   string
+	EndedAt  pgtype.Timestamptz
+	LapsesAt pgtype.Timestamptz
+	Now      pgtype.Timestamptz
+}
+
+// The Session's liveness is checked in Go (oidcstore.SessionLive).
+func (q *Queries) LiveSessionUser(ctx context.Context, id string) (LiveSessionUserRow, error) {
 	row := q.db.QueryRow(ctx, liveSessionUser, id)
-	var user_id string
-	err := row.Scan(&user_id)
-	return user_id, err
+	var i LiveSessionUserRow
+	err := row.Scan(
+		&i.UserID,
+		&i.EndedAt,
+		&i.LapsesAt,
+		&i.Now,
+	)
+	return i, err
 }
 
 const providerSecrets = `-- name: ProviderSecrets :many

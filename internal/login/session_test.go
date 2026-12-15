@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/db/dbtest"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 )
@@ -280,8 +281,8 @@ func TestDisablingAUserEndsTheirSessions(t *testing.T) {
 	if err := e.pool.QueryRow(context.Background(), "SELECT user_id FROM identifiers WHERE value = 'owner'").Scan(&sub); err != nil {
 		t.Fatal(err)
 	}
-	q := sqlc.New(e.pool)
-	if _, err := q.SetUserDisabled(context.Background(), sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user", DeliveryID: "d1", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"}); err != nil {
+	e.otherOwner()
+	if err := e.ids.SetDisabled(context.Background(), sub, true, audit.User("ADMIN")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -299,7 +300,7 @@ func TestDisablingAUserEndsTheirSessions(t *testing.T) {
 		t.Errorf("direct login: %+v", r)
 	}
 
-	if _, err := q.SetUserDisabled(context.Background(), sqlc.SetUserDisabledParams{UserID: sub, Disabled: false, ByID: "ADMIN", ByType: "user", DeliveryID: "d2", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"}); err != nil {
+	if err := e.ids.SetDisabled(context.Background(), sub, false, audit.User("ADMIN")); err != nil {
 		t.Fatal(err)
 	}
 	if r := e.challenge(url.Values{"username": {"owner"}, "password": {"password1"}, "altcha": {e.solve()}}); r.Status != 200 {

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/oidcstore"
 )
 
 // Every write audits itself, in the transaction that makes the change
@@ -84,8 +85,18 @@ func (s *Service) overview(ctx context.Context, _ *struct{}) (*overviewOutput, e
 	}
 	out := &overviewOutput{}
 	b := &out.Body
+	lapses, err := s.q.SessionLapses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var live int64
+	for _, l := range lapses {
+		if oidcstore.SessionLive(l.EndedAt, l.LapsesAt.Time, l.Now.Time) {
+			live++
+		}
+	}
 	b.Users, b.LoginsToday, b.LiveSessions, b.Applications, b.SendsLastDay, b.DailySendLimit =
-		r.Users, r.LoginsToday, r.LiveSessions, r.Applications, r.SendsLastDay, r.DailySendLimit
+		r.Users, r.LoginsToday, live, r.Applications, r.SendsLastDay, r.DailySendLimit
 	days, err := s.q.OverviewTrend(ctx)
 	if err != nil {
 		return nil, err

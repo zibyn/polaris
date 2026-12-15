@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/oidc/conformance/keys"
 	"github.com/zibyn/polaris/internal/oidc/conformance/ui"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
@@ -167,7 +166,7 @@ func LogoutPolicy() goidc.LogoutPolicy {
 			}
 
 			// Ending the Session queues its Applications' logout tokens.
-			if err := q.EndBrowserSession(r.Context(), sqlc.EndBrowserSessionParams{IDHash: hash(cookie.Value), DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0}); err != nil {
+			if err := sessions.EndBrowserSession(r.Context(), hash(cookie.Value), rand.Text(), "logout", 0); err != nil {
 				return goidc.StatusFailure, err
 			}
 			delete(userSessionStore, cookie.Value)

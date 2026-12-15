@@ -12,6 +12,7 @@ import (
 	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/oidcstore/session"
 	"github.com/zibyn/polaris/internal/profile"
 )
 
@@ -196,11 +197,18 @@ func (s *Store) guardOwners(ctx context.Context, change func(*sqlc.Queries) erro
 // Audited as done by by.
 func (s *Store) SetDisabled(ctx context.Context, sub string, disabled bool, by audit.Actor) error {
 	return s.guardOwners(ctx, func(q *sqlc.Queries) error {
-		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{
+		deliveryID := rand.Text()
+		n, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{
 			UserID: sub, Disabled: disabled, ByID: by.ID, ByType: by.Type,
-			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout",
+			DeliveryID: deliveryID, DeliveryKind: "webhook", DeliveryAttempts: 0,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		if n > 0 && disabled {
+			return session.EndUserSessions(ctx, q, sub, deliveryID, "logout", 0)
+		}
+		return nil
 	})
 }
 
@@ -212,9 +220,13 @@ func (s *Store) Delete(ctx context.Context, sub string, by audit.Actor) error {
 		if err := profile.DeleteAvatar(ctx, q, sub); err != nil {
 			return err
 		}
+		deliveryID := rand.Text()
+		if err := session.EndUserSessions(ctx, q, sub, deliveryID, "logout", 0); err != nil {
+			return err
+		}
 		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{
 			UserID: sub, ByID: by.ID, ByType: by.Type,
-			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout",
+			DeliveryID: deliveryID, DeliveryKind: "webhook", DeliveryAttempts: 0,
 		})
 		return err
 	})

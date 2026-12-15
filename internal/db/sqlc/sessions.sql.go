@@ -11,33 +11,52 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const auditSessionEnded = `-- name: AuditSessionEnded :exec
+INSERT INTO audit_log (event, sub, detail)
+VALUES ('session.ended', $1, jsonb_build_object('session', $2::text, 'by', $3::text, 'byType', NULLIF($4::text, '')))
+`
+
+type AuditSessionEndedParams struct {
+	UserID    pgtype.Text
+	SessionID string
+	ByID      string
+	ByType    string
+}
+
+func (q *Queries) AuditSessionEnded(ctx context.Context, arg AuditSessionEndedParams) error {
+	_, err := q.db.Exec(ctx, auditSessionEnded,
+		arg.UserID,
+		arg.SessionID,
+		arg.ByID,
+		arg.ByType,
+	)
+	return err
+}
+
 const createSession = `-- name: CreateSession :one
-WITH p AS (
-    SELECT COALESCE((SELECT session_idle_timeout FROM applications WHERE applications.client_id = $3),
-                    make_interval(secs => $10::int)) AS idle,
-           COALESCE((SELECT session_max_lifetime FROM applications WHERE applications.client_id = $3),
-                    make_interval(secs => $11::int)) AS cap
-)
-INSERT INTO sessions (id, id_hash, client_id, user_id, auth_time, amr, login_method, ip, user_agent, idle_timeout, max_lifetime, lapses_at)
-SELECT $1, $2, $3::text, u.id, $4, $5, $6::text, $7, $8,
-       p.idle, p.cap, LEAST(now() + p.idle, $4::timestamptz + p.cap)
-FROM users u, p
-WHERE u.id = $9 AND u.disabled_at IS NULL
+INSERT INTO sessions (id, id_hash, client_id, user_id, auth_time, last_seen_at, amr, login_method, ip, user_agent, idle_timeout, max_lifetime, lapses_at)
+SELECT $1, $2, $3::text, u.id, $4, $5,
+       $6, $7::text, $8, $9,
+       make_interval(secs => $10::int), make_interval(secs => $11::int), $12::timestamptz
+FROM users u
+WHERE u.id = $13 AND u.disabled_at IS NULL
 RETURNING id, EXTRACT(EPOCH FROM idle_timeout)::integer AS idle_secs
 `
 
 type CreateSessionParams struct {
-	ID              string
-	IDHash          []byte
-	ClientID        string
-	AuthTime        pgtype.Timestamptz
-	Amr             []string
-	LoginMethod     string
-	Ip              pgtype.Text
-	UserAgent       pgtype.Text
-	UserID          string
-	DefaultIdleSecs int32
-	DefaultMaxSecs  int32
+	ID          string
+	IDHash      []byte
+	ClientID    string
+	AuthTime    pgtype.Timestamptz
+	Now         pgtype.Timestamptz
+	Amr         []string
+	LoginMethod string
+	Ip          pgtype.Text
+	UserAgent   pgtype.Text
+	IdleSecs    int32
+	MaxSecs     int32
+	LapsesAt    pgtype.Timestamptz
+	UserID      string
 }
 
 type CreateSessionRow struct {
@@ -49,26 +68,38 @@ type CreateSessionRow struct {
 // are the Application's, or the defaults given for the Session's kind
 // (oidcstore.SessionDefaults). No row for a disabled User.
 //
-// lapses_at is when the Session lapses unless it is used again: idle
-// timeout after it was last seen, but never past auth_time + lifespan cap.
-// Every query that moves last_seen_at or auth_time sets it the same way.
+// lapses_at is computed by oidcstore.SessionLapsesAt from the database's
+// now and passed in, like every query that moves last_seen_at or auth_time.
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (CreateSessionRow, error) {
 	row := q.db.QueryRow(ctx, createSession,
 		arg.ID,
 		arg.IDHash,
 		arg.ClientID,
 		arg.AuthTime,
+		arg.Now,
 		arg.Amr,
 		arg.LoginMethod,
 		arg.Ip,
 		arg.UserAgent,
+		arg.IdleSecs,
+		arg.MaxSecs,
+		arg.LapsesAt,
 		arg.UserID,
-		arg.DefaultIdleSecs,
-		arg.DefaultMaxSecs,
 	)
 	var i CreateSessionRow
 	err := row.Scan(&i.ID, &i.IdleSecs)
 	return i, err
+}
+
+const databaseNow = `-- name: DatabaseNow :one
+SELECT now()::timestamptz AS now
+`
+
+func (q *Queries) DatabaseNow(ctx context.Context) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, databaseNow)
+	var now pgtype.Timestamptz
+	err := row.Scan(&now)
+	return now, err
 }
 
 const deleteOldSessions = `-- name: DeleteOldSessions :exec
@@ -82,98 +113,93 @@ func (q *Queries) DeleteOldSessions(ctx context.Context, keepDays int32) error {
 	return err
 }
 
-const endBrowserSession = `-- name: EndBrowserSession :exec
+const endSessions = `-- name: EndSessions :many
 WITH ended AS (
-    UPDATE sessions SET ended_at = now() WHERE id_hash = $1 AND ended_at IS NULL
-    RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
-)
-INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
-SELECT $2::text || ':' || e.id || ':' || a.client_id, a.client_id, $3::text, $4::int,
-       jsonb_build_object('sub', e.user_id, 'sid', e.id)
-FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
-WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
-`
-
-type EndBrowserSessionParams struct {
-	IDHash           []byte
-	DeliveryID       string
-	DeliveryKind     string
-	DeliveryAttempts int32
-}
-
-// Queues a logout token for each Application a live Session issued tokens
-// to (ADR 0022); a lapsed one was ended by nobody and sends nothing.
-func (q *Queries) EndBrowserSession(ctx context.Context, arg EndBrowserSessionParams) error {
-	_, err := q.db.Exec(ctx, endBrowserSession,
-		arg.IDHash,
-		arg.DeliveryID,
-		arg.DeliveryKind,
-		arg.DeliveryAttempts,
-	)
-	return err
-}
-
-const endUserSession = `-- name: EndUserSession :execrows
-WITH ended AS (
-    UPDATE sessions SET ended_at = now()
-    WHERE sessions.id = $3 AND sessions.user_id = $4 AND sessions.ended_at IS NULL AND sessions.lapses_at > now()
-    RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
+    UPDATE sessions SET ended_at = $1::timestamptz
+    WHERE sessions.id = ANY($2::text[]) AND sessions.ended_at IS NULL
+    RETURNING sessions.id, sessions.user_id
 ), logout AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
-    SELECT $5::text || ':' || e.id || ':' || a.client_id, a.client_id, $6::text, $7::int,
+    SELECT $3::text || $4::text || e.id || ':' || a.client_id, a.client_id,
+           $5::text, $6::int,
            jsonb_build_object('sub', e.user_id, 'sid', e.id)
-    FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
-    WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
+    FROM ended e
+    JOIN applications a
+      ON a.backchannel_logout_uri IS NOT NULL
+     AND (a.client_id = ANY($7::text[])
+          OR a.client_id IN (SELECT sa.client_id FROM session_applications sa WHERE sa.session_id = e.id))
+    WHERE e.id = ANY($8::text[])
 )
-INSERT INTO audit_log (event, sub, detail)
-SELECT 'session.ended', ended.user_id, jsonb_build_object('session', ended.id, 'by', $1::text, 'byType', NULLIF($2::text, '')) FROM ended
+SELECT ended.id, ended.user_id FROM ended ORDER BY ended.id
 `
 
-type EndUserSessionParams struct {
-	ByID             string
-	ByType           string
-	ID               string
-	UserID           string
+type EndSessionsParams struct {
+	Now              pgtype.Timestamptz
+	Ids              []string
 	DeliveryID       string
+	DeliverySep      string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DirectClients    []string
+	LiveIds          []string
 }
 
-// An admin signs a User out of one Session, queuing its logout tokens;
-// audited with who did it.
-func (q *Queries) EndUserSession(ctx context.Context, arg EndUserSessionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, endUserSession,
-		arg.ByID,
-		arg.ByType,
-		arg.ID,
-		arg.UserID,
+type EndSessionsRow struct {
+	ID     string
+	UserID string
+}
+
+// The shared end-session and logout-token enqueue. The caller passes the
+// Sessions to end and which of them are live at the same now; a lapsed
+// Session is ended without sending anything (ADR 0022). direct_clients are
+// Applications to queue for even if session_applications has not landed yet.
+func (q *Queries) EndSessions(ctx context.Context, arg EndSessionsParams) ([]EndSessionsRow, error) {
+	rows, err := q.db.Query(ctx, endSessions,
+		arg.Now,
+		arg.Ids,
 		arg.DeliveryID,
+		arg.DeliverySep,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DirectClients,
+		arg.LiveIds,
 	)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []EndSessionsRow
+	for rows.Next() {
+		var i EndSessionsRow
+		if err := rows.Scan(&i.ID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const renewSession = `-- name: RenewSession :one
-UPDATE sessions SET id_hash = $1, auth_time = $2, amr = $3, login_method = $4::text, last_seen_at = now(),
-    lapses_at = LEAST(now() + idle_timeout, $2::timestamptz + max_lifetime),
-    ip = $5, user_agent = $6
-WHERE sessions.id_hash = $7 AND sessions.user_id = $8
-  AND sessions.ended_at IS NULL AND sessions.lapses_at > now()
+UPDATE sessions SET id_hash = $1, auth_time = $2, last_seen_at = $3::timestamptz,
+    lapses_at = $4::timestamptz, amr = $5, login_method = $6::text,
+    ip = $7, user_agent = $8
+WHERE sessions.id = $9 AND sessions.user_id = $10
 RETURNING id, EXTRACT(EPOCH FROM idle_timeout)::integer AS idle_secs
 `
 
 type RenewSessionParams struct {
 	NewHash     []byte
 	AuthTime    pgtype.Timestamptz
+	Now         pgtype.Timestamptz
+	LapsesAt    pgtype.Timestamptz
 	Amr         []string
 	LoginMethod string
 	Ip          pgtype.Text
 	UserAgent   pgtype.Text
-	OldHash     []byte
+	ID          string
 	UserID      string
 }
 
@@ -187,11 +213,13 @@ func (q *Queries) RenewSession(ctx context.Context, arg RenewSessionParams) (Ren
 	row := q.db.QueryRow(ctx, renewSession,
 		arg.NewHash,
 		arg.AuthTime,
+		arg.Now,
+		arg.LapsesAt,
 		arg.Amr,
 		arg.LoginMethod,
 		arg.Ip,
 		arg.UserAgent,
-		arg.OldHash,
+		arg.ID,
 		arg.UserID,
 	)
 	var i RenewSessionRow
@@ -199,17 +227,213 @@ func (q *Queries) RenewSession(ctx context.Context, arg RenewSessionParams) (Ren
 	return i, err
 }
 
+const sessionLapses = `-- name: SessionLapses :many
+SELECT s.ended_at, s.lapses_at, now()::timestamptz AS now FROM sessions s
+`
+
+type SessionLapsesRow struct {
+	EndedAt  pgtype.Timestamptz
+	LapsesAt pgtype.Timestamptz
+	Now      pgtype.Timestamptz
+}
+
+func (q *Queries) SessionLapses(ctx context.Context) ([]SessionLapsesRow, error) {
+	rows, err := q.db.Query(ctx, sessionLapses)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SessionLapsesRow
+	for rows.Next() {
+		var i SessionLapsesRow
+		if err := rows.Scan(&i.EndedAt, &i.LapsesAt, &i.Now); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sessionStateByHash = `-- name: SessionStateByHash :one
+SELECT s.id, s.user_id, (s.id_hash IS NULL)::boolean AS app, s.auth_time, s.last_seen_at,
+       EXTRACT(EPOCH FROM s.idle_timeout)::integer AS idle_secs,
+       EXTRACT(EPOCH FROM s.max_lifetime)::integer AS max_secs,
+       s.ended_at, s.lapses_at, now()::timestamptz AS now
+FROM sessions s
+WHERE s.id_hash = $1
+`
+
+type SessionStateByHashRow struct {
+	ID         string
+	UserID     string
+	App        bool
+	AuthTime   pgtype.Timestamptz
+	LastSeenAt pgtype.Timestamptz
+	IdleSecs   int32
+	MaxSecs    int32
+	EndedAt    pgtype.Timestamptz
+	LapsesAt   pgtype.Timestamptz
+	Now        pgtype.Timestamptz
+}
+
+func (q *Queries) SessionStateByHash(ctx context.Context, idHash []byte) (SessionStateByHashRow, error) {
+	row := q.db.QueryRow(ctx, sessionStateByHash, idHash)
+	var i SessionStateByHashRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.App,
+		&i.AuthTime,
+		&i.LastSeenAt,
+		&i.IdleSecs,
+		&i.MaxSecs,
+		&i.EndedAt,
+		&i.LapsesAt,
+		&i.Now,
+	)
+	return i, err
+}
+
+const sessionStateByID = `-- name: SessionStateByID :one
+SELECT s.id, s.user_id, (s.id_hash IS NULL)::boolean AS app, s.auth_time, s.last_seen_at,
+       EXTRACT(EPOCH FROM s.idle_timeout)::integer AS idle_secs,
+       EXTRACT(EPOCH FROM s.max_lifetime)::integer AS max_secs,
+       s.ended_at, s.lapses_at, now()::timestamptz AS now
+FROM sessions s
+WHERE s.id = $1
+`
+
+type SessionStateByIDRow struct {
+	ID         string
+	UserID     string
+	App        bool
+	AuthTime   pgtype.Timestamptz
+	LastSeenAt pgtype.Timestamptz
+	IdleSecs   int32
+	MaxSecs    int32
+	EndedAt    pgtype.Timestamptz
+	LapsesAt   pgtype.Timestamptz
+	Now        pgtype.Timestamptz
+}
+
+func (q *Queries) SessionStateByID(ctx context.Context, id string) (SessionStateByIDRow, error) {
+	row := q.db.QueryRow(ctx, sessionStateByID, id)
+	var i SessionStateByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.App,
+		&i.AuthTime,
+		&i.LastSeenAt,
+		&i.IdleSecs,
+		&i.MaxSecs,
+		&i.EndedAt,
+		&i.LapsesAt,
+		&i.Now,
+	)
+	return i, err
+}
+
+const sessionStatesForUser = `-- name: SessionStatesForUser :many
+SELECT s.id, s.user_id, (s.id_hash IS NULL)::boolean AS app, s.auth_time, s.last_seen_at,
+       EXTRACT(EPOCH FROM s.idle_timeout)::integer AS idle_secs,
+       EXTRACT(EPOCH FROM s.max_lifetime)::integer AS max_secs,
+       s.ended_at, s.lapses_at, now()::timestamptz AS now
+FROM sessions s
+WHERE s.user_id = $1
+ORDER BY s.id
+`
+
+type SessionStatesForUserRow struct {
+	ID         string
+	UserID     string
+	App        bool
+	AuthTime   pgtype.Timestamptz
+	LastSeenAt pgtype.Timestamptz
+	IdleSecs   int32
+	MaxSecs    int32
+	EndedAt    pgtype.Timestamptz
+	LapsesAt   pgtype.Timestamptz
+	Now        pgtype.Timestamptz
+}
+
+func (q *Queries) SessionStatesForUser(ctx context.Context, userID string) ([]SessionStatesForUserRow, error) {
+	rows, err := q.db.Query(ctx, sessionStatesForUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SessionStatesForUserRow
+	for rows.Next() {
+		var i SessionStatesForUserRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.App,
+			&i.AuthTime,
+			&i.LastSeenAt,
+			&i.IdleSecs,
+			&i.MaxSecs,
+			&i.EndedAt,
+			&i.LapsesAt,
+			&i.Now,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sessionTimeouts = `-- name: SessionTimeouts :one
+SELECT EXTRACT(EPOCH FROM COALESCE((SELECT session_idle_timeout FROM applications WHERE applications.client_id = $1),
+                    make_interval(secs => $2::int)))::integer AS idle_secs,
+       EXTRACT(EPOCH FROM COALESCE((SELECT session_max_lifetime FROM applications WHERE applications.client_id = $1),
+                    make_interval(secs => $3::int)))::integer AS max_secs,
+       now()::timestamptz AS now
+`
+
+type SessionTimeoutsParams struct {
+	ClientID        string
+	DefaultIdleSecs int32
+	DefaultMaxSecs  int32
+}
+
+type SessionTimeoutsRow struct {
+	IdleSecs int32
+	MaxSecs  int32
+	Now      pgtype.Timestamptz
+}
+
+// The Session's 闲置时长 and 寿命上限: the Application's, or the defaults
+// for the Session's kind (oidcstore.SessionDefaults), with the database's
+// clock so the expiry comes from one time base.
+func (q *Queries) SessionTimeouts(ctx context.Context, arg SessionTimeoutsParams) (SessionTimeoutsRow, error) {
+	row := q.db.QueryRow(ctx, sessionTimeouts, arg.ClientID, arg.DefaultIdleSecs, arg.DefaultMaxSecs)
+	var i SessionTimeoutsRow
+	err := row.Scan(&i.IdleSecs, &i.MaxSecs, &i.Now)
+	return i, err
+}
+
 const touchSession = `-- name: TouchSession :one
-UPDATE sessions SET last_seen_at = now(), lapses_at = LEAST(now() + idle_timeout, auth_time + max_lifetime),
-    ip = $1, user_agent = $2
-WHERE sessions.id_hash = $3 AND sessions.ended_at IS NULL AND sessions.lapses_at > now()
+UPDATE sessions SET last_seen_at = $1::timestamptz, lapses_at = $2::timestamptz,
+    ip = $3, user_agent = $4
+WHERE sessions.id = $5
 RETURNING id, user_id, auth_time, amr, COALESCE(login_method, '')::text AS login_method, EXTRACT(EPOCH FROM idle_timeout)::integer AS idle_secs
 `
 
 type TouchSessionParams struct {
+	Now       pgtype.Timestamptz
+	LapsesAt  pgtype.Timestamptz
 	Ip        pgtype.Text
 	UserAgent pgtype.Text
-	IDHash    []byte
+	ID        string
 }
 
 type TouchSessionRow struct {
@@ -221,8 +445,16 @@ type TouchSessionRow struct {
 	IdleSecs    int32
 }
 
+// The caller computed lapses_at from the state it read and passes the same
+// database now; the Session is no row once ended or lapsed.
 func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) (TouchSessionRow, error) {
-	row := q.db.QueryRow(ctx, touchSession, arg.Ip, arg.UserAgent, arg.IDHash)
+	row := q.db.QueryRow(ctx, touchSession,
+		arg.Now,
+		arg.LapsesAt,
+		arg.Ip,
+		arg.UserAgent,
+		arg.ID,
+	)
 	var i TouchSessionRow
 	err := row.Scan(
 		&i.ID,
@@ -238,8 +470,7 @@ func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) (Tou
 const userSessions = `-- name: UserSessions :many
 SELECT s.id, (s.id_hash IS NULL)::boolean AS app, s.client_id, COALESCE(a.name, s.client_id, '')::text AS application_name,
        s.auth_time, s.amr, s.last_seen_at, s.ip, s.user_agent,
-       s.lapses_at AS expires_at, s.ended_at,
-       (s.ended_at IS NULL AND s.lapses_at > now())::boolean AS active
+       s.lapses_at AS expires_at, s.ended_at, now()::timestamptz AS now
 FROM sessions s LEFT JOIN applications a USING (client_id) WHERE s.user_id = $1
 ORDER BY s.last_seen_at DESC
 `
@@ -256,7 +487,7 @@ type UserSessionsRow struct {
 	UserAgent       pgtype.Text
 	ExpiresAt       pgtype.Timestamptz
 	EndedAt         pgtype.Timestamptz
-	Active          bool
+	Now             pgtype.Timestamptz
 }
 
 func (q *Queries) UserSessions(ctx context.Context, userID string) ([]UserSessionsRow, error) {
@@ -280,7 +511,7 @@ func (q *Queries) UserSessions(ctx context.Context, userID string) ([]UserSessio
 			&i.UserAgent,
 			&i.ExpiresAt,
 			&i.EndedAt,
-			&i.Active,
+			&i.Now,
 		); err != nil {
 			return nil, err
 		}

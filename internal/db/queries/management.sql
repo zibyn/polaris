@@ -329,9 +329,9 @@ INSERT INTO audit_log (event, sub, detail)
 SELECT 'settings.updated', NULL, jsonb_build_object('by', @by_id::text, 'byType', NULLIF(@by_type::text, '')) FROM u;
 
 -- name: SetUserDisabled :execrows
--- Disables or restores a User; disabling ends all their Sessions, queuing
--- a logout token for each live one (ADR 0022). Audited with who did it; no
--- row when nothing changed.
+-- Disables or restores a User; disabling ends all their Sessions through
+-- the shared session helper in the same transaction. Audited with who did
+-- it; no row when nothing changed.
 WITH changed AS (
     UPDATE users SET disabled_at = CASE WHEN @disabled::boolean THEN now() END
     WHERE users.id = @user_id AND (users.disabled_at IS NOT NULL) <> @disabled::boolean
@@ -342,17 +342,6 @@ WITH changed AS (
            @delivery_kind::text, @delivery_attempts::int,
            jsonb_build_object('type', CASE WHEN @disabled::boolean THEN 'user.disabled' ELSE 'user.enabled' END, 'sub', changed.id)
     FROM changed JOIN applications a ON a.webhook_url IS NOT NULL
-), ended AS (
-    UPDATE sessions SET ended_at = now()
-    WHERE sessions.user_id IN (SELECT changed.id FROM changed) AND @disabled::boolean AND sessions.ended_at IS NULL
-    RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
-), logout AS (
-    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
-    SELECT @delivery_id::text || ':l:' || e.id || ':' || a.client_id, a.client_id,
-           @logout_kind::text, @delivery_attempts::int,
-           jsonb_build_object('sub', e.user_id, 'sid', e.id)
-    FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
-    WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
 SELECT CASE WHEN @disabled::boolean THEN 'user.disabled' ELSE 'user.enabled' END AS event, changed.id, jsonb_build_object('by', @by_id::text, 'byType', NULLIF(@by_type::text, ''))
@@ -360,10 +349,11 @@ FROM changed;
 
 -- name: DeleteUser :execrows
 -- Deletes a User with everything of theirs (foreign keys cascade); their
--- audit events keep only the sub, with no IP or UA in any detail. Audited
--- with who did it, and queues user.deleted for every Application with a
--- webhook and a logout token for each of their live Sessions (read before
--- the cascade takes them).
+-- audit events keep only the sub, with no IP or UA in any detail. Queues
+-- user.deleted for every Application with a webhook and a logout token for
+-- each of their live Sessions (ended through the shared session helper in
+-- the same transaction, before the cascade takes them). Audited with who
+-- did it.
 WITH gone AS (
     DELETE FROM users WHERE users.id = @user_id RETURNING users.id
 ), scrubbed AS (
@@ -375,16 +365,6 @@ WITH gone AS (
            @delivery_kind::text, @delivery_attempts::int,
            jsonb_build_object('type', 'user.deleted', 'sub', gone.id)
     FROM gone JOIN applications a ON a.webhook_url IS NOT NULL
-), ended AS (
-    SELECT s.id, s.user_id, s.lapses_at > now() AS live
-    FROM sessions s WHERE s.user_id IN (SELECT gone.id FROM gone) AND s.ended_at IS NULL
-), logout AS (
-    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
-    SELECT @delivery_id::text || ':l:' || e.id || ':' || a.client_id, a.client_id,
-           @logout_kind::text, @delivery_attempts::int,
-           jsonb_build_object('sub', e.user_id, 'sid', e.id)
-    FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
-    WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
 SELECT 'user.deleted', gone.id, jsonb_build_object('by', @by_id::text, 'byType', NULLIF(@by_type::text, '')) FROM gone;
@@ -423,7 +403,6 @@ LIMIT @lim;
 -- name: Overview :one
 SELECT (SELECT count(*) FROM users) AS users,
        (SELECT count(*) FROM sessions WHERE auth_time >= date_trunc('day', now())) AS logins_today,
-       (SELECT count(*) FROM sessions WHERE ended_at IS NULL AND lapses_at > now()) AS live_sessions,
        (SELECT count(*) FROM applications) AS applications,
        (SELECT count(*) FROM sends WHERE sent_at >= now() - make_interval(secs => @day_secs::int)) AS sends_last_day,
        (SELECT daily_send_limit FROM settings) AS daily_send_limit;

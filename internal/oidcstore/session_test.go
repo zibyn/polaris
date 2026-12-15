@@ -9,8 +9,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/db/dbtest"
 	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 )
 
@@ -41,7 +43,7 @@ func TestRevokingAnAppSessionsRefreshTokenEndsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := q.UserSessions(ctx, "ALICE")
-	if err != nil || len(rows) != 1 || rows[0].Active || !rows[0].EndedAt.Valid {
+	if err != nil || len(rows) != 1 || SessionLive(rows[0].EndedAt, rows[0].ExpiresAt.Time, rows[0].Now.Time) || !rows[0].EndedAt.Valid {
 		t.Errorf("App Session after revocation: %+v %v", rows, err)
 	}
 }
@@ -72,6 +74,7 @@ func TestCreateSession(t *testing.T) {
 		lapses   time.Duration // from auth_time
 	}{
 		{"browser", []byte("cookie"), "polaris-console", 85 * day, 30 * day, 90 * day},
+		{"browser idle", []byte("cookie3"), "polaris-console", 2 * day, 30 * day, 32 * day},
 		{"App", nil, "polaris-console", 170 * day, 90 * day, 180 * day},
 		{"Application's", []byte("cookie2"), "short", 90 * time.Minute, time.Hour, 2 * time.Hour},
 	} {
@@ -95,7 +98,7 @@ func TestCreateSession(t *testing.T) {
 				if r.App != (c.idHash == nil) {
 					t.Errorf("app = %v", r.App)
 				}
-				if want := authTime.Add(c.lapses); !r.ExpiresAt.Time.Equal(want) {
+				if want := authTime.Add(c.lapses); r.ExpiresAt.Time.Before(want) || r.ExpiresAt.Time.Sub(want) > time.Second {
 					t.Errorf("expires_at = %v, want %v", r.ExpiresAt.Time, want)
 				}
 				if r.Ip.String != "203.0.113.7" || r.UserAgent.String != "Firefox" {
@@ -193,13 +196,16 @@ func TestSessionLivenessAgrees(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, r := range rows {
-				if r.ID == id && (r.Active != c.live || time.Until(r.ExpiresAt.Time).Round(day) != c.expiresIn) {
-					t.Errorf("UserSessions: active %v, expires in %v", r.Active, time.Until(r.ExpiresAt.Time))
+				if r.ID == id {
+					active := SessionLive(r.EndedAt, r.ExpiresAt.Time, r.Now.Time)
+					if active != c.live || time.Until(r.ExpiresAt.Time).Round(day) != c.expiresIn {
+						t.Errorf("UserSessions: active %v, expires in %v", active, time.Until(r.ExpiresAt.Time))
+					}
 				}
 			}
 
 			id, idHash := start(c.state)
-			if err := q.EndBrowserSession(ctx, sqlc.EndBrowserSessionParams{IDHash: idHash, DeliveryID: "d", DeliveryKind: "logout"}); err != nil {
+			if err := s.EndBrowserSession(ctx, idHash, "d", "logout", 0); err != nil {
 				t.Fatal(err)
 			}
 			if got := logouts(id); got != c.live {
@@ -276,19 +282,17 @@ func TestEveryEndingQueuesLogoutTokens(t *testing.T) {
 		want []string
 	}{
 		"browser sign-out": {false, func(_, _ string, h []byte) error {
-			return q.EndBrowserSession(ctx, sqlc.EndBrowserSessionParams{IDHash: h, DeliveryID: "d", DeliveryKind: "logout"})
+			return s.EndBrowserSession(ctx, h, "d", "logout", 0)
 		}, []string{"rp2"}},
 		"admin ends it": {false, func(sub, id string, _ []byte) error {
-			_, err := q.EndUserSession(ctx, sqlc.EndUserSessionParams{ID: id, UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "logout", DeliveryAttempts: 0})
+			_, err := EndUserSession(ctx, pool, EndUserSessionParams{ID: id, UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "logout", DeliveryAttempts: 0})
 			return err
 		}, []string{"rp2"}},
 		"User disabled": {false, func(sub, _ string, _ []byte) error {
-			_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
-			return err
+			return identity.New(pool, keyring).SetDisabled(ctx, sub, true, audit.User("ADMIN"))
 		}, []string{"rp2"}},
 		"User deleted": {false, func(sub, _ string, _ []byte) error {
-			_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
-			return err
+			return identity.New(pool, keyring).Delete(ctx, sub, audit.User("ADMIN"))
 		}, []string{"rp2"}},
 		// rp revokes: it gets one too, though its link lands in the same statement.
 		"refresh token revoked": {true, func(sub, id string, _ []byte) error {
@@ -303,7 +307,7 @@ func TestEveryEndingQueuesLogoutTokens(t *testing.T) {
 		"refresh token reused": {false, func(sub, id string, _ []byte) error {
 			exec("INSERT INTO oidc_grants (id, sealed, session_id, auth_code_spent) VALUES ($1, '\\x00', $2, false)", "g-"+id, id)
 			exec("INSERT INTO oidc_spent_refresh_tokens (hash, grant_id) VALUES ($1, $2)", []byte("spent-"+id), "g-"+id)
-			return q.EndReusedRefreshToken(ctx, sqlc.EndReusedRefreshTokenParams{Hash: []byte("spent-" + id), DeliveryID: "d", DeliveryKind: "logout"})
+			return EndReusedRefreshToken(ctx, pool, []byte("spent-"+id), "d", "logout", 0)
 		}, []string{"rp2"}},
 	}
 	for name, c := range ends {
@@ -357,38 +361,63 @@ func TestEveryWriterKeepsLapsesAt(t *testing.T) {
 	}
 	check := func(step string) {
 		t.Helper()
-		var ok bool
-		if err := pool.QueryRow(ctx, "SELECT lapses_at = LEAST(last_seen_at + idle_timeout, auth_time + max_lifetime) FROM sessions WHERE id = $1", sess.ID).Scan(&ok); err != nil {
+		var lapses, lastSeen, auth time.Time
+		var idleSec, maxSec int
+		if err := pool.QueryRow(ctx, `SELECT lapses_at, last_seen_at, auth_time,
+			EXTRACT(EPOCH FROM idle_timeout)::int, EXTRACT(EPOCH FROM max_lifetime)::int
+			FROM sessions WHERE id = $1`, sess.ID).Scan(&lapses, &lastSeen, &auth, &idleSec, &maxSec); err != nil {
 			t.Fatal(err)
 		}
-		if !ok {
-			t.Errorf("%s left lapses_at off the rule", step)
+		want := auth.Add(time.Duration(maxSec) * time.Second)
+		if idle := lastSeen.Add(time.Duration(idleSec) * time.Second); idle.Before(want) {
+			want = idle
+		}
+		if !lapses.Equal(want) {
+			t.Errorf("%s left lapses_at off the rule: %v, want %v", step, lapses, want)
 		}
 		if _, err := pool.Exec(ctx, "UPDATE sessions SET lapses_at = now() + interval '1 minute', last_seen_at = now() - interval '1 hour' WHERE id = $1", sess.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
 	check("CreateSession")
-	if _, err := q.TouchSession(ctx, sqlc.TouchSessionParams{IDHash: hash}); err != nil {
+	if _, err := s.TouchSession(ctx, hash, pgtype.Text{}, pgtype.Text{}); err != nil {
 		t.Fatal(err)
 	}
 	check("TouchSession")
-	if _, err := q.RenewSession(ctx, sqlc.RenewSessionParams{NewHash: []byte{2}, AuthTime: now(-85 * day), Amr: []string{"pwd"},
+	if _, err := s.RenewSession(ctx, RenewInput{NewHash: []byte{2}, AuthTime: now(-85 * day).Time, Amr: []string{"pwd"},
 		LoginMethod: "password", OldHash: hash, UserID: "ALICE"}); err != nil {
 		t.Fatal(err)
 	}
 	check("RenewSession")
-	if err := q.Reauthenticate(ctx, sqlc.ReauthenticateParams{Amr: []string{"pwd"}, ID: sess.ID, UserID: "ALICE"}); err != nil {
+	if err := Reauthenticate(ctx, q, sess.ID, "ALICE", []string{"pwd"}); err != nil {
 		t.Fatal(err)
 	}
 	check("Reauthenticate")
+	touch := func() (pgtype.Timestamptz, pgtype.Timestamptz) {
+		t.Helper()
+		var auth time.Time
+		var dbNow time.Time
+		var idle, maxLife int
+		if err := pool.QueryRow(ctx, `SELECT auth_time, EXTRACT(EPOCH FROM idle_timeout)::int,
+			EXTRACT(EPOCH FROM max_lifetime)::int, now() FROM sessions WHERE id = $1`, sess.ID).
+			Scan(&auth, &idle, &maxLife, &dbNow); err != nil {
+			t.Fatal(err)
+		}
+		lapses := dbNow.Add(time.Duration(idle) * time.Second)
+		if cap := auth.Add(time.Duration(maxLife) * time.Second); cap.Before(lapses) {
+			lapses = cap
+		}
+		return pgtype.Timestamptz{Time: dbNow, Valid: true}, pgtype.Timestamptz{Time: lapses, Valid: true}
+	}
+	rotNow, rotLapses := touch()
 	if n, err := q.RotateRefreshToken(ctx, sqlc.RotateRefreshTokenParams{OldHash: []byte{1}, NewHash: []byte{2}, ExpiresAt: now(day),
-		Sealed: []byte{0}, ID: "g"}); err != nil || n != 1 {
+		Sealed: []byte{0}, ID: "g", Now: rotNow, LapsesAt: rotLapses}); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
 	check("RotateRefreshToken")
+	graceNow, graceLapses := touch()
 	if n, err := q.GraceRotateRefreshToken(ctx, sqlc.GraceRotateRefreshTokenParams{OldHash: []byte{1}, GraceSecs: 60, NewHash: []byte{3},
-		ExpiresAt: now(day), Sealed: []byte{0}}); err != nil || n != 1 {
+		ExpiresAt: now(day), Sealed: []byte{0}, Now: graceNow, LapsesAt: graceLapses}); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
 	check("GraceRotateRefreshToken")

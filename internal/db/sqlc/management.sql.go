@@ -266,16 +266,6 @@ WITH gone AS (
            $5::text, $6::int,
            jsonb_build_object('type', 'user.deleted', 'sub', gone.id)
     FROM gone JOIN applications a ON a.webhook_url IS NOT NULL
-), ended AS (
-    SELECT s.id, s.user_id, s.lapses_at > now() AS live
-    FROM sessions s WHERE s.user_id IN (SELECT gone.id FROM gone) AND s.ended_at IS NULL
-), logout AS (
-    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
-    SELECT $4::text || ':l:' || e.id || ':' || a.client_id, a.client_id,
-           $7::text, $6::int,
-           jsonb_build_object('sub', e.user_id, 'sid', e.id)
-    FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
-    WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
 SELECT 'user.deleted', gone.id, jsonb_build_object('by', $1::text, 'byType', NULLIF($2::text, '')) FROM gone
@@ -288,14 +278,14 @@ type DeleteUserParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
-	LogoutKind       string
 }
 
 // Deletes a User with everything of theirs (foreign keys cascade); their
-// audit events keep only the sub, with no IP or UA in any detail. Audited
-// with who did it, and queues user.deleted for every Application with a
-// webhook and a logout token for each of their live Sessions (read before
-// the cascade takes them).
+// audit events keep only the sub, with no IP or UA in any detail. Queues
+// user.deleted for every Application with a webhook and a logout token for
+// each of their live Sessions (ended through the shared session helper in
+// the same transaction, before the cascade takes them). Audited with who
+// did it.
 func (q *Queries) DeleteUser(ctx context.Context, arg DeleteUserParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteUser,
 		arg.ByID,
@@ -304,7 +294,6 @@ func (q *Queries) DeleteUser(ctx context.Context, arg DeleteUserParams) (int64, 
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
-		arg.LogoutKind,
 	)
 	if err != nil {
 		return 0, err
@@ -835,7 +824,6 @@ func (q *Queries) M2MCaller(ctx context.Context, arg M2MCallerParams) (M2MCaller
 const overview = `-- name: Overview :one
 SELECT (SELECT count(*) FROM users) AS users,
        (SELECT count(*) FROM sessions WHERE auth_time >= date_trunc('day', now())) AS logins_today,
-       (SELECT count(*) FROM sessions WHERE ended_at IS NULL AND lapses_at > now()) AS live_sessions,
        (SELECT count(*) FROM applications) AS applications,
        (SELECT count(*) FROM sends WHERE sent_at >= now() - make_interval(secs => $1::int)) AS sends_last_day,
        (SELECT daily_send_limit FROM settings) AS daily_send_limit
@@ -844,7 +832,6 @@ SELECT (SELECT count(*) FROM users) AS users,
 type OverviewRow struct {
 	Users          int64
 	LoginsToday    int64
-	LiveSessions   int64
 	Applications   int64
 	SendsLastDay   int64
 	DailySendLimit int32
@@ -856,7 +843,6 @@ func (q *Queries) Overview(ctx context.Context, daySecs int32) (OverviewRow, err
 	err := row.Scan(
 		&i.Users,
 		&i.LoginsToday,
-		&i.LiveSessions,
 		&i.Applications,
 		&i.SendsLastDay,
 		&i.DailySendLimit,
@@ -1191,17 +1177,6 @@ WITH changed AS (
            $6::text, $7::int,
            jsonb_build_object('type', CASE WHEN $1::boolean THEN 'user.disabled' ELSE 'user.enabled' END, 'sub', changed.id)
     FROM changed JOIN applications a ON a.webhook_url IS NOT NULL
-), ended AS (
-    UPDATE sessions SET ended_at = now()
-    WHERE sessions.user_id IN (SELECT changed.id FROM changed) AND $1::boolean AND sessions.ended_at IS NULL
-    RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
-), logout AS (
-    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
-    SELECT $5::text || ':l:' || e.id || ':' || a.client_id, a.client_id,
-           $8::text, $7::int,
-           jsonb_build_object('sub', e.user_id, 'sid', e.id)
-    FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
-    WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
 SELECT CASE WHEN $1::boolean THEN 'user.disabled' ELSE 'user.enabled' END AS event, changed.id, jsonb_build_object('by', $2::text, 'byType', NULLIF($3::text, ''))
@@ -1216,12 +1191,11 @@ type SetUserDisabledParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
-	LogoutKind       string
 }
 
-// Disables or restores a User; disabling ends all their Sessions, queuing
-// a logout token for each live one (ADR 0022). Audited with who did it; no
-// row when nothing changed.
+// Disables or restores a User; disabling ends all their Sessions through
+// the shared session helper in the same transaction. Audited with who did
+// it; no row when nothing changed.
 func (q *Queries) SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setUserDisabled,
 		arg.Disabled,
@@ -1231,7 +1205,6 @@ func (q *Queries) SetUserDisabled(ctx context.Context, arg SetUserDisabledParams
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
-		arg.LogoutKind,
 	)
 	if err != nil {
 		return 0, err

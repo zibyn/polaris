@@ -3,9 +3,10 @@
 -- User is 待激活: no token is ever issued to such a User (ADR 0016), so the
 -- flag is normally false — read here rather than in a second query so every
 -- request pays nothing extra for the check.
-SELECT s.auth_time, (u.status = 'pending' AND u.disabled_at IS NULL)::boolean AS pending
+SELECT s.auth_time, (u.status = 'pending' AND u.disabled_at IS NULL)::boolean AS pending,
+       s.ended_at, s.lapses_at, now()::timestamptz AS now
 FROM sessions s JOIN users u ON u.id = s.user_id
-WHERE s.id = @id AND s.user_id = @user_id AND s.ended_at IS NULL AND s.lapses_at > now();
+WHERE s.id = @id AND s.user_id = @user_id;
 
 -- name: AccountUser :one
 -- The account center's own User row; the second-factor facts (including
@@ -30,8 +31,9 @@ SELECT EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = @user_id AND p.id = @p
 
 -- name: Reauthenticate :exec
 -- The User proved themselves again in this Session; the lifespan cap
--- counts from now (see CreateSession for lapses_at).
-UPDATE sessions SET auth_time = now(), amr = @amr, lapses_at = LEAST(last_seen_at + idle_timeout, now() + max_lifetime)
+-- counts from now and lapses_at is computed by oidcstore.SessionLapsesAt
+-- (see CreateSession for lapses_at).
+UPDATE sessions SET auth_time = sqlc.arg(now)::timestamptz, amr = @amr, lapses_at = sqlc.arg(lapses_at)::timestamptz
 WHERE id = @id AND user_id = @user_id;
 
 -- name: LoginPaths :one

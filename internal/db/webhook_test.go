@@ -132,28 +132,28 @@ var userEventCases = []struct {
 	}, nil},
 
 	{"SetUserDisabled", "disable", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: true, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
+		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: true, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, []hook{bare("user.disabled", "ALICE")}},
 	{"SetUserDisabled", "enable", "UPDATE users SET disabled_at = now() WHERE id = 'ALICE'", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: false, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
+		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: false, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, []hook{bare("user.enabled", "ALICE")}},
 	{"SetUserDisabled", "already enabled", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: false, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
+		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: false, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, nil},
 	{"SetUserDisabled", "already disabled", "UPDATE users SET disabled_at = now() WHERE id = 'ALICE'", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: true, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
+		_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: "ALICE", Disabled: true, ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, nil},
 
 	{"DeleteUser", "exists", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: "ALICE", ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
+		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: "ALICE", ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, []hook{bare("user.deleted", "ALICE")}},
 	{"DeleteUser", "no such User", "", func(ctx context.Context, q *sqlc.Queries) error {
-		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: "NOBODY", ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
+		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: "NOBODY", ByID: "OWNER", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0})
 		return err
 	}, nil},
 

@@ -72,7 +72,8 @@ DELETE FROM provider_logins WHERE state_hash = $1 AND provider = $2 AND expires_
 RETURNING nonce, verifier, authn_session, binder_hash, session_id, reauth, created_at;
 
 -- name: LiveSessionUser :one
-SELECT s.user_id FROM sessions s WHERE s.id = $1 AND s.ended_at IS NULL AND s.lapses_at > now();
+-- The Session's liveness is checked in Go (oidcstore.SessionLive).
+SELECT s.user_id, s.ended_at, s.lapses_at, now()::timestamptz AS now FROM sessions s WHERE s.id = $1;
 
 -- name: UserByExternalIdentity :one
 SELECT e.user_id, (u.disabled_at IS NOT NULL)::boolean AS disabled

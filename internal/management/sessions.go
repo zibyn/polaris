@@ -7,7 +7,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/oidcstore"
 )
 
 type Session struct {
@@ -45,7 +45,8 @@ func (s *Service) listSessions(ctx context.Context, in *struct {
 	for _, r := range rows {
 		sess := Session{
 			ID: r.ID, Kind: "browser", Application: r.ClientID.String, AuthTime: r.AuthTime.Time, AMR: r.Amr,
-			LastSeenAt: r.LastSeenAt.Time, IP: r.Ip.String, UserAgent: r.UserAgent.String, ExpiresAt: r.ExpiresAt.Time, Active: r.Active,
+			LastSeenAt: r.LastSeenAt.Time, IP: r.Ip.String, UserAgent: r.UserAgent.String, ExpiresAt: r.ExpiresAt.Time,
+			Active: oidcstore.SessionLive(r.EndedAt, r.ExpiresAt.Time, r.Now.Time),
 		}
 		if r.App {
 			sess.Kind = "app"
@@ -62,7 +63,7 @@ func (s *Service) endSession(ctx context.Context, in *struct {
 	Sub string `path:"sub"`
 	ID  string `path:"id"`
 }) (*struct{}, error) {
-	n, err := s.q.EndUserSession(ctx, sqlc.EndUserSessionParams{ID: in.ID, UserID: in.Sub, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type,
+	n, err := oidcstore.EndUserSession(ctx, s.pool, oidcstore.EndUserSessionParams{ID: in.ID, UserID: in.Sub, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type,
 		DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0})
 	if err != nil {
 		return nil, err

@@ -12,9 +12,10 @@ import (
 )
 
 const accountSession = `-- name: AccountSession :one
-SELECT s.auth_time, (u.status = 'pending' AND u.disabled_at IS NULL)::boolean AS pending
+SELECT s.auth_time, (u.status = 'pending' AND u.disabled_at IS NULL)::boolean AS pending,
+       s.ended_at, s.lapses_at, now()::timestamptz AS now
 FROM sessions s JOIN users u ON u.id = s.user_id
-WHERE s.id = $1 AND s.user_id = $2 AND s.ended_at IS NULL AND s.lapses_at > now()
+WHERE s.id = $1 AND s.user_id = $2
 `
 
 type AccountSessionParams struct {
@@ -25,6 +26,9 @@ type AccountSessionParams struct {
 type AccountSessionRow struct {
 	AuthTime pgtype.Timestamptz
 	Pending  bool
+	EndedAt  pgtype.Timestamptz
+	LapsesAt pgtype.Timestamptz
+	Now      pgtype.Timestamptz
 }
 
 // The live Session an account center request comes from, and whether the
@@ -34,7 +38,13 @@ type AccountSessionRow struct {
 func (q *Queries) AccountSession(ctx context.Context, arg AccountSessionParams) (AccountSessionRow, error) {
 	row := q.db.QueryRow(ctx, accountSession, arg.ID, arg.UserID)
 	var i AccountSessionRow
-	err := row.Scan(&i.AuthTime, &i.Pending)
+	err := row.Scan(
+		&i.AuthTime,
+		&i.Pending,
+		&i.EndedAt,
+		&i.LapsesAt,
+		&i.Now,
+	)
 	return i, err
 }
 
@@ -141,20 +151,29 @@ func (q *Queries) PutPassword(ctx context.Context, arg PutPasswordParams) error 
 }
 
 const reauthenticate = `-- name: Reauthenticate :exec
-UPDATE sessions SET auth_time = now(), amr = $1, lapses_at = LEAST(last_seen_at + idle_timeout, now() + max_lifetime)
-WHERE id = $2 AND user_id = $3
+UPDATE sessions SET auth_time = $1::timestamptz, amr = $2, lapses_at = $3::timestamptz
+WHERE id = $4 AND user_id = $5
 `
 
 type ReauthenticateParams struct {
-	Amr    []string
-	ID     string
-	UserID string
+	Now      pgtype.Timestamptz
+	Amr      []string
+	LapsesAt pgtype.Timestamptz
+	ID       string
+	UserID   string
 }
 
 // The User proved themselves again in this Session; the lifespan cap
-// counts from now (see CreateSession for lapses_at).
+// counts from now and lapses_at is computed by oidcstore.SessionLapsesAt
+// (see CreateSession for lapses_at).
 func (q *Queries) Reauthenticate(ctx context.Context, arg ReauthenticateParams) error {
-	_, err := q.db.Exec(ctx, reauthenticate, arg.Amr, arg.ID, arg.UserID)
+	_, err := q.db.Exec(ctx, reauthenticate,
+		arg.Now,
+		arg.Amr,
+		arg.LapsesAt,
+		arg.ID,
+		arg.UserID,
+	)
 	return err
 }
 

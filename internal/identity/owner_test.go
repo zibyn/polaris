@@ -165,7 +165,7 @@ func TestConcurrentChangesKeepInvariants(t *testing.T) {
 		}
 		disable := func(sub string) func(*sqlc.Queries) error {
 			return func(q *sqlc.Queries) error {
-				_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user", DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
+				_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user", DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0})
 				return err
 			}
 		}

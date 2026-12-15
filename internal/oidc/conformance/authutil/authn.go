@@ -226,7 +226,7 @@ func (a authenticator) createUserSession(w http.ResponseWriter, r *http.Request,
 	if ok && session.Subject != as.Subject {
 		// Another User on this browser: that Session ends, and its
 		// Applications get logout tokens.
-		if err := q.EndBrowserSession(r.Context(), sqlc.EndBrowserSessionParams{IDHash: hash(session.Token), DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0}); err != nil {
+		if err := sessions.EndBrowserSession(r.Context(), hash(session.Token), rand.Text(), "logout", 0); err != nil {
 			return goidc.StatusFailure, err
 		}
 		delete(userSessionStore, session.Token)

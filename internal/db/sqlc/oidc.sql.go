@@ -94,6 +94,21 @@ func (q *Queries) ApplicationTokenRoles(ctx context.Context, arg ApplicationToke
 	return i, err
 }
 
+const auditRefreshTokenReused = `-- name: AuditRefreshTokenReused :exec
+INSERT INTO audit_log (event, sub, detail)
+VALUES ('refresh_token.reused', $1, jsonb_build_object('session', $2::text))
+`
+
+type AuditRefreshTokenReusedParams struct {
+	Sub       pgtype.Text
+	SessionID string
+}
+
+func (q *Queries) AuditRefreshTokenReused(ctx context.Context, arg AuditRefreshTokenReusedParams) error {
+	_, err := q.db.Exec(ctx, auditRefreshTokenReused, arg.Sub, arg.SessionID)
+	return err
+}
+
 const authnSession = `-- name: AuthnSession :one
 SELECT data FROM oidc_authn_sessions WHERE id = $1 AND expires_at > now()
 `
@@ -229,6 +244,15 @@ func (q *Queries) DeleteExpiredOIDC(ctx context.Context) error {
 	return err
 }
 
+const deleteGrant = `-- name: DeleteGrant :exec
+DELETE FROM oidc_grants WHERE oidc_grants.id = $1
+`
+
+func (q *Queries) DeleteGrant(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, deleteGrant, id)
+	return err
+}
+
 const deleteRetiredSigningKeys = `-- name: DeleteRetiredSigningKeys :exec
 DELETE FROM signing_keys k WHERE EXISTS (
     SELECT 1 FROM signing_keys n
@@ -238,46 +262,6 @@ DELETE FROM signing_keys k WHERE EXISTS (
 
 func (q *Queries) DeleteRetiredSigningKeys(ctx context.Context, retention pgtype.Interval) error {
 	_, err := q.db.Exec(ctx, deleteRetiredSigningKeys, retention)
-	return err
-}
-
-const endReusedRefreshToken = `-- name: EndReusedRefreshToken :exec
-WITH spent AS (
-    SELECT g.id, g.session_id FROM oidc_spent_refresh_tokens s JOIN oidc_grants g ON g.id = s.grant_id
-    WHERE s.hash = $1
-), ended AS (
-    UPDATE sessions SET ended_at = now()
-    WHERE sessions.id IN (SELECT spent.session_id FROM spent) AND sessions.ended_at IS NULL
-    RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
-), logout AS (
-    INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
-    SELECT $2::text || ':' || e.id || ':' || a.client_id, a.client_id, $3::text, $4::int,
-           jsonb_build_object('sub', e.user_id, 'sid', e.id)
-    FROM ended e JOIN session_applications sa ON sa.session_id = e.id JOIN applications a ON a.client_id = sa.client_id
-    WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
-), dropped AS (
-    DELETE FROM oidc_grants WHERE oidc_grants.id IN (SELECT spent.id FROM spent WHERE spent.session_id IS NULL)
-)
-INSERT INTO audit_log (event, sub, detail)
-SELECT 'refresh_token.reused', ended.user_id, jsonb_build_object('session', ended.id) FROM ended
-`
-
-type EndReusedRefreshTokenParams struct {
-	Hash             []byte
-	DeliveryID       string
-	DeliveryKind     string
-	DeliveryAttempts int32
-}
-
-// A spent refresh token came back: end its grant's Session (a grant outside
-// any Session is deleted instead), queuing its logout tokens, and audit it.
-func (q *Queries) EndReusedRefreshToken(ctx context.Context, arg EndReusedRefreshTokenParams) error {
-	_, err := q.db.Exec(ctx, endReusedRefreshToken,
-		arg.Hash,
-		arg.DeliveryID,
-		arg.DeliveryKind,
-		arg.DeliveryAttempts,
-	)
 	return err
 }
 
@@ -316,8 +300,8 @@ WITH spent AS (
     FROM cur WHERE oidc_grants.id = cur.id
     RETURNING oidc_grants.id, oidc_grants.session_id, cur.refresh_token_hash AS old_hash
 ), touched AS (
-    UPDATE sessions SET last_seen_at = now(), lapses_at = LEAST(now() + idle_timeout, auth_time + max_lifetime),
-        ip = $6, user_agent = $7
+    UPDATE sessions SET last_seen_at = $6::timestamptz, lapses_at = $7::timestamptz,
+        ip = $8, user_agent = $9
     WHERE sessions.id = (SELECT g.session_id FROM g)
     RETURNING sessions.id, sessions.user_id
 ), audited AS (
@@ -333,6 +317,8 @@ type GraceRotateRefreshTokenParams struct {
 	NewHash   []byte
 	ExpiresAt pgtype.Timestamptz
 	Sealed    []byte
+	Now       pgtype.Timestamptz
+	LapsesAt  pgtype.Timestamptz
 	Ip        pgtype.Text
 	UserAgent pgtype.Text
 }
@@ -347,6 +333,8 @@ func (q *Queries) GraceRotateRefreshToken(ctx context.Context, arg GraceRotateRe
 		arg.NewHash,
 		arg.ExpiresAt,
 		arg.Sealed,
+		arg.Now,
+		arg.LapsesAt,
 		arg.Ip,
 		arg.UserAgent,
 	)
@@ -359,12 +347,9 @@ func (q *Queries) GraceRotateRefreshToken(ctx context.Context, arg GraceRotateRe
 const grant = `-- name: Grant :one
 SELECT id, auth_code_hash, refresh_token_hash, expires_at, sealed, session_id, auth_code_spent FROM oidc_grants
 WHERE oidc_grants.id = $1 AND (expires_at IS NULL OR expires_at > now())
-  AND (session_id IS NULL OR EXISTS (SELECT 1 FROM sessions s
-                                    WHERE s.id = oidc_grants.session_id AND s.ended_at IS NULL AND s.lapses_at > now()))
 `
 
-// The Session check is a correlated EXISTS: OR with IN (SELECT ...) plans as
-// a hashed SubPlan that reads every live Session.
+// The Session's liveness is checked in Go (oidcstore.SessionLive).
 func (q *Queries) Grant(ctx context.Context, id string) (OidcGrant, error) {
 	row := q.db.QueryRow(ctx, grant, id)
 	var i OidcGrant
@@ -384,18 +369,17 @@ const grantByAuthCodeHash = `-- name: GrantByAuthCodeHash :one
 WITH prev AS (
     SELECT oidc_grants.id, oidc_grants.auth_code_spent FROM oidc_grants
     WHERE oidc_grants.auth_code_hash = $1 AND (oidc_grants.expires_at IS NULL OR oidc_grants.expires_at > now())
-      AND (oidc_grants.session_id IS NULL OR EXISTS (SELECT 1 FROM sessions s
-                                        WHERE s.id = oidc_grants.session_id AND s.ended_at IS NULL AND s.lapses_at > now()))
     FOR UPDATE
 )
 UPDATE oidc_grants g SET auth_code_spent = true FROM prev WHERE g.id = prev.id
-RETURNING g.id, g.sealed, prev.auth_code_spent AS reused
+RETURNING g.id, g.sealed, g.session_id, prev.auth_code_spent AS reused
 `
 
 type GrantByAuthCodeHashRow struct {
-	ID     string
-	Sealed []byte
-	Reused bool
+	ID        string
+	Sealed    []byte
+	SessionID pgtype.Text
+	Reused    bool
 }
 
 // Reading the code spends it, in one statement: of concurrent redemptions
@@ -404,15 +388,18 @@ type GrantByAuthCodeHashRow struct {
 func (q *Queries) GrantByAuthCodeHash(ctx context.Context, authCodeHash []byte) (GrantByAuthCodeHashRow, error) {
 	row := q.db.QueryRow(ctx, grantByAuthCodeHash, authCodeHash)
 	var i GrantByAuthCodeHashRow
-	err := row.Scan(&i.ID, &i.Sealed, &i.Reused)
+	err := row.Scan(
+		&i.ID,
+		&i.Sealed,
+		&i.SessionID,
+		&i.Reused,
+	)
 	return i, err
 }
 
 const grantByRefreshTokenHash = `-- name: GrantByRefreshTokenHash :one
 SELECT id, auth_code_hash, refresh_token_hash, expires_at, sealed, session_id, auth_code_spent FROM oidc_grants
 WHERE refresh_token_hash = $1 AND (expires_at IS NULL OR expires_at > now())
-  AND (session_id IS NULL OR EXISTS (SELECT 1 FROM sessions s
-                                    WHERE s.id = oidc_grants.session_id AND s.ended_at IS NULL AND s.lapses_at > now()))
 `
 
 func (q *Queries) GrantByRefreshTokenHash(ctx context.Context, refreshTokenHash []byte) (OidcGrant, error) {
@@ -428,6 +415,17 @@ func (q *Queries) GrantByRefreshTokenHash(ctx context.Context, refreshTokenHash 
 		&i.AuthCodeSpent,
 	)
 	return i, err
+}
+
+const grantSessionID = `-- name: GrantSessionID :one
+SELECT session_id FROM oidc_grants WHERE oidc_grants.id = $1
+`
+
+func (q *Queries) GrantSessionID(ctx context.Context, id string) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, grantSessionID, id)
+	var session_id pgtype.Text
+	err := row.Scan(&session_id)
+	return session_id, err
 }
 
 const insertSigningKey = `-- name: InsertSigningKey :exec
@@ -491,8 +489,8 @@ WITH g AS (
     WHERE oidc_grants.id = $5 AND oidc_grants.refresh_token_hash = $1
     RETURNING oidc_grants.id, oidc_grants.session_id
 ), touched AS (
-    UPDATE sessions SET last_seen_at = now(), lapses_at = LEAST(now() + idle_timeout, auth_time + max_lifetime),
-        ip = $6, user_agent = $7
+    UPDATE sessions SET last_seen_at = $6::timestamptz, lapses_at = $7::timestamptz,
+        ip = $8, user_agent = $9
     WHERE sessions.id = (SELECT g.session_id FROM g)
 )
 INSERT INTO oidc_spent_refresh_tokens (hash, grant_id) SELECT $1, g.id FROM g
@@ -504,6 +502,8 @@ type RotateRefreshTokenParams struct {
 	ExpiresAt pgtype.Timestamptz
 	Sealed    []byte
 	ID        string
+	Now       pgtype.Timestamptz
+	LapsesAt  pgtype.Timestamptz
 	Ip        pgtype.Text
 	UserAgent pgtype.Text
 }
@@ -518,6 +518,8 @@ func (q *Queries) RotateRefreshToken(ctx context.Context, arg RotateRefreshToken
 		arg.ExpiresAt,
 		arg.Sealed,
 		arg.ID,
+		arg.Now,
+		arg.LapsesAt,
 		arg.Ip,
 		arg.UserAgent,
 	)
@@ -566,10 +568,10 @@ func (q *Queries) SaveChallengeSession(ctx context.Context, arg SaveChallengeSes
 	return err
 }
 
-const saveGrant = `-- name: SaveGrant :exec
+const saveGrant = `-- name: SaveGrant :one
 WITH g AS (
     INSERT INTO oidc_grants (id, auth_code_hash, refresh_token_hash, expires_at, session_id, sealed, auth_code_spent)
-    VALUES ($5, $6, $7, $8, $9, $10, $11)
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
     ON CONFLICT (id) DO UPDATE SET
         auth_code_hash = EXCLUDED.auth_code_hash,
         refresh_token_hash = EXCLUDED.refresh_token_hash,
@@ -578,27 +580,13 @@ WITH g AS (
     RETURNING session_id
 ), issued AS (
     INSERT INTO session_applications (session_id, client_id)
-    SELECT g.session_id, $4 FROM g WHERE g.session_id IS NOT NULL
+    SELECT g.session_id, $8 FROM g WHERE g.session_id IS NOT NULL
     ON CONFLICT DO NOTHING
-), ended AS (
-    UPDATE sessions SET ended_at = now()
-    WHERE $12::boolean AND sessions.id_hash IS NULL AND sessions.ended_at IS NULL
-      AND sessions.id = (SELECT g.session_id FROM g)
-    RETURNING sessions.id, sessions.user_id, sessions.lapses_at > now() AS live
 )
-INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
-SELECT $1::text || ':' || e.id || ':' || a.client_id, a.client_id, $2::text, $3::int,
-       jsonb_build_object('sub', e.user_id, 'sid', e.id)
-FROM ended e JOIN applications a
-  ON a.client_id = $4 OR a.client_id IN (SELECT sa.client_id FROM session_applications sa WHERE sa.session_id = e.id)
-WHERE e.live AND a.backchannel_logout_uri IS NOT NULL
+SELECT g.session_id FROM g
 `
 
 type SaveGrantParams struct {
-	DeliveryID       string
-	DeliveryKind     string
-	DeliveryAttempts int32
-	ClientID         string
 	ID               string
 	AuthCodeHash     []byte
 	RefreshTokenHash []byte
@@ -606,20 +594,14 @@ type SaveGrantParams struct {
 	SessionID        pgtype.Text
 	Sealed           []byte
 	AuthCodeSpent    bool
-	Revoked          bool
+	ClientID         string
 }
 
-// Revoking the refresh token of an App Session ends the Session: the chain
-// is the Session, and a logout token goes to each Application it issued
-// tokens to — this one too, though issued has not landed yet in this
-// statement's snapshot. The Session remembers the Application, for
-// Back-Channel Logout.
-func (q *Queries) SaveGrant(ctx context.Context, arg SaveGrantParams) error {
-	_, err := q.db.Exec(ctx, saveGrant,
-		arg.DeliveryID,
-		arg.DeliveryKind,
-		arg.DeliveryAttempts,
-		arg.ClientID,
+// Records the grant and the Application its Session issued tokens to; a
+// revoked grant's Session is ended by the session helper in the same
+// transaction.
+func (q *Queries) SaveGrant(ctx context.Context, arg SaveGrantParams) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, saveGrant,
 		arg.ID,
 		arg.AuthCodeHash,
 		arg.RefreshTokenHash,
@@ -627,9 +609,11 @@ func (q *Queries) SaveGrant(ctx context.Context, arg SaveGrantParams) error {
 		arg.SessionID,
 		arg.Sealed,
 		arg.AuthCodeSpent,
-		arg.Revoked,
+		arg.ClientID,
 	)
-	return err
+	var session_id pgtype.Text
+	err := row.Scan(&session_id)
+	return session_id, err
 }
 
 const saveLogoutSession = `-- name: SaveLogoutSession :exec
@@ -698,6 +682,24 @@ func (q *Queries) SigningKeys(ctx context.Context, retention pgtype.Interval) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const spentRefreshGrant = `-- name: SpentRefreshGrant :one
+SELECT g.id AS grant_id, g.session_id
+FROM oidc_spent_refresh_tokens s JOIN oidc_grants g ON g.id = s.grant_id
+WHERE s.hash = $1
+`
+
+type SpentRefreshGrantRow struct {
+	GrantID   string
+	SessionID pgtype.Text
+}
+
+func (q *Queries) SpentRefreshGrant(ctx context.Context, hash []byte) (SpentRefreshGrantRow, error) {
+	row := q.db.QueryRow(ctx, spentRefreshGrant, hash)
+	var i SpentRefreshGrantRow
+	err := row.Scan(&i.GrantID, &i.SessionID)
+	return i, err
 }
 
 const tokenRoles = `-- name: TokenRoles :one

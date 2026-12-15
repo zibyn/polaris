@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zibyn/polaris/internal/brand"
@@ -826,7 +825,7 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request, ls *goidc.Logou
 		page(w, pickLang(r, ls.UILocales), b, http.StatusOK, "logout", logoutPage{Action: "/logout/" + ls.ID, Name: b.Name})
 		return goidc.StatusPending, nil
 	}
-	if err := s.q.EndBrowserSession(r.Context(), sqlc.EndBrowserSessionParams{IDHash: hash(cookie.Value), DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0}); err != nil {
+	if err := s.store.EndBrowserSession(r.Context(), hash(cookie.Value), rand.Text(), "logout", 0); err != nil {
 		return goidc.StatusFailure, err
 	}
 	setSessionCookie(w, "", -1)
@@ -926,7 +925,7 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) (*sqlc.TouchSe
 		return nil, nil //nolint:nilerr // no cookie, no Session
 	}
 	ip, ua := oidcstore.Device(deviceContext(r))
-	sess, err := s.q.TouchSession(r.Context(), sqlc.TouchSessionParams{IDHash: hash(cookie.Value), Ip: ip, UserAgent: ua})
+	sess, err := s.store.TouchSession(r.Context(), hash(cookie.Value), ip, ua)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
@@ -944,9 +943,9 @@ func (s *Service) newSession(w http.ResponseWriter, r *http.Request, clientID, s
 	token := rand.Text()
 	ip, ua := oidcstore.Device(deviceContext(r))
 	if old, err := r.Cookie(sessionCookie); err == nil {
-		sess, err := s.q.RenewSession(r.Context(), sqlc.RenewSessionParams{
+		sess, err := s.store.RenewSession(r.Context(), oidcstore.RenewInput{
 			OldHash: hash(old.Value), NewHash: hash(token), UserID: sub,
-			AuthTime: pgtype.Timestamptz{Time: authTime, Valid: true}, Amr: amr, LoginMethod: method, Ip: ip, UserAgent: ua,
+			AuthTime: authTime, Amr: amr, LoginMethod: method, Ip: ip, UserAgent: ua,
 		})
 		if err == nil {
 			setSessionCookie(w, token, int(sess.IdleSecs))
@@ -954,7 +953,7 @@ func (s *Service) newSession(w http.ResponseWriter, r *http.Request, clientID, s
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
 		}
-		if err := s.q.EndBrowserSession(r.Context(), sqlc.EndBrowserSessionParams{IDHash: hash(old.Value), DeliveryID: rand.Text(), DeliveryKind: "logout", DeliveryAttempts: 0}); err != nil {
+		if err := s.store.EndBrowserSession(r.Context(), hash(old.Value), rand.Text(), "logout", 0); err != nil {
 			return "", err
 		}
 	}

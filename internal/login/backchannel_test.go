@@ -12,9 +12,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db/dbtest"
-	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/login"
 	"github.com/zibyn/polaris/internal/oidcstore"
 	"github.com/zibyn/polaris/internal/webhook"
@@ -151,20 +151,31 @@ func signedInEverywhere(t *testing.T) (*env, *rps, string, string) {
 	return e, r, id["sub"].(string), sid
 }
 
+// otherOwner gives the instance a second owner so ending or deleting the
+// signed-in owner is allowed.
+func (e *env) otherOwner() {
+	e.t.Helper()
+	if _, err := e.pool.Exec(context.Background(), `
+		INSERT INTO users (id, status) VALUES ('OTHER-OWNER', 'active');
+		INSERT INTO user_roles (user_id, api, role) VALUES ('OTHER-OWNER', 'urn:polaris:management-api', 'owner')`); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func TestEndingASessionSendsLogoutTokens(t *testing.T) {
 	want := []string{"codeonly", "web"}
 	ends := map[string]func(e *env, sub, sid string) error{
 		"admin ends it": func(e *env, sub, sid string) error {
-			_, err := sqlc.New(e.pool).EndUserSession(context.Background(), sqlc.EndUserSessionParams{ID: sid, UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "logout", DeliveryAttempts: 0})
+			_, err := oidcstore.EndUserSession(context.Background(), e.pool, oidcstore.EndUserSessionParams{ID: sid, UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "logout", DeliveryAttempts: 0})
 			return err
 		},
 		"User disabled": func(e *env, sub, _ string) error {
-			_, err := sqlc.New(e.pool).SetUserDisabled(context.Background(), sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
-			return err
+			e.otherOwner()
+			return e.ids.SetDisabled(context.Background(), sub, true, audit.User("ADMIN"))
 		},
 		"User deleted": func(e *env, sub, _ string) error {
-			_, err := sqlc.New(e.pool).DeleteUser(context.Background(), sqlc.DeleteUserParams{UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
-			return err
+			e.otherOwner()
+			return e.ids.Delete(context.Background(), sub, audit.User("ADMIN"))
 		},
 		"User signs out": func(e *env, _, _ string) error {
 			resp, page := e.do("GET", "/logout", nil)
@@ -209,15 +220,16 @@ func TestExpiredSessionSendsNothing(t *testing.T) {
 			if _, err := e.pool.Exec(ctx, dbtest.Relapse); err != nil {
 				t.Fatal(err)
 			}
-			q := sqlc.New(e.pool)
 			var err error
 			switch c.by {
 			case "cleanup":
 				err = login.DeleteOldSessions(ctx, e.pool)
 			case "delete":
-				_, err = q.DeleteUser(ctx, sqlc.DeleteUserParams{UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
+				e.otherOwner()
+				err = e.ids.Delete(ctx, sub, audit.User("ADMIN"))
 			case "disable":
-				_, err = q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{Disabled: true, UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "webhook", DeliveryAttempts: 0, LogoutKind: "logout"})
+				e.otherOwner()
+				err = e.ids.SetDisabled(ctx, sub, true, audit.User("ADMIN"))
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -240,7 +252,7 @@ func TestExpiredSessionSendsNothing(t *testing.T) {
 func TestLogoutTokenIsRetried(t *testing.T) {
 	e, r, sub, sid := signedInEverywhere(t)
 	ctx := context.Background()
-	if _, err := sqlc.New(e.pool).EndUserSession(ctx, sqlc.EndUserSessionParams{ID: sid, UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "logout", DeliveryAttempts: 0}); err != nil {
+	if _, err := oidcstore.EndUserSession(ctx, e.pool, oidcstore.EndUserSessionParams{ID: sid, UserID: sub, ByID: "ADMIN", ByType: "user", DeliveryID: "d", DeliveryKind: "logout", DeliveryAttempts: 0}); err != nil {
 		t.Fatal(err)
 	}
 	r.fail(true)

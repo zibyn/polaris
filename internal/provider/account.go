@@ -11,6 +11,7 @@ import (
 
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/oidcstore"
 )
 
 const (
@@ -62,12 +63,16 @@ func (s *Store) BeginAccount(ctx context.Context, issuer, id, userID, session st
 // reauthenticates the Session with it.
 func (s *Store) finishAccount(ctx context.Context, id string, login sqlc.TakeProviderLoginRow, ident Identity) error {
 	session := login.SessionID.String
-	user, err := s.q.LiveSessionUser(ctx, session)
+	row, err := s.q.LiveSessionUser(ctx, session)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrLogin
 	} else if err != nil {
 		return err
 	}
+	if !oidcstore.SessionLive(row.EndedAt, row.LapsesAt.Time, row.Now.Time) {
+		return ErrLogin
+	}
+	user := row.UserID
 	if login.Reauth {
 		subject, err := s.q.ExternalIdentitySubject(ctx, sqlc.ExternalIdentitySubjectParams{UserID: user, Provider: id})
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && subject != ident.Subject {
@@ -82,7 +87,7 @@ func (s *Store) finishAccount(ctx context.Context, id string, login sqlc.TakePro
 		if !ident.AuthTime.IsZero() && ident.AuthTime.Before(login.CreatedAt.Time.Add(-time.Minute)) {
 			return ErrNotAfreshAuth
 		}
-		return s.q.Reauthenticate(ctx, sqlc.ReauthenticateParams{ID: session, UserID: user, Amr: []string{"fed"}})
+		return oidcstore.Reauthenticate(ctx, s.q, session, user, []string{"fed"})
 	}
 	token, err := s.sealToken(id, ident)
 	if err != nil {

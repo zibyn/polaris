@@ -227,6 +227,9 @@ func (s *Service) caller(ctx context.Context, audience, header string) (caller, 
 	} else if err != nil {
 		return caller{}, err
 	}
+	if !oidcstore.SessionLive(sess.EndedAt, sess.LapsesAt.Time, sess.Now.Time) {
+		return caller{}, oidcstore.ErrToken
+	}
 	return caller{sub: tok.Subject, session: tok.SessionID, authTime: sess.AuthTime.Time, pending: sess.Pending}, nil
 }
 
@@ -588,7 +591,7 @@ func (s *Service) reauth(ctx context.Context, in *reauthInput) (*struct{}, error
 // reauthenticated records a fresh authentication of c's Session, proved as
 // amr: a login at the account center.
 func (s *Service) reauthenticated(ctx context.Context, c caller, amr []string) error {
-	if err := s.q.Reauthenticate(ctx, sqlc.ReauthenticateParams{ID: c.session, UserID: c.sub, Amr: amr}); err != nil {
+	if err := oidcstore.Reauthenticate(ctx, s.q, c.session, c.sub, amr); err != nil {
 		return err
 	}
 	return s.ids.LoginSucceeded(ctx, c.from, c.sub, amr)
