@@ -21,6 +21,11 @@ import (
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 )
 
+// AccessTokenTTL is the lifetime of every access token Polaris issues. JTI
+// retention, the account center's reauth window and old signing-key retention
+// derive from it.
+const AccessTokenTTL = 10 * time.Minute
+
 // Store implements the go-oidc storage interfaces.
 type Store struct {
 	q       *sqlc.Queries
@@ -82,8 +87,7 @@ const graceKey = "polaris.grace"
 var errReused = goidc.NewError(goidc.ErrorCodeInvalidGrant, "refresh token reused")
 
 func New(pool *pgxpool.Pool, keyring *crypt.Keyring) *Store {
-	// 600s is go-oidc's default JWTLifetimeSecs, which login does not override.
-	return &Store{q: sqlc.New(pool), keyring: keyring, GrantTTL: time.Hour, JTITTL: 600*time.Second + time.Minute}
+	return &Store{q: sqlc.New(pool), keyring: keyring, GrantTTL: time.Hour, JTITTL: AccessTokenTTL + time.Minute}
 }
 
 // errJTIReplayed answers a jti seen before; go-oidc maps it to the error code

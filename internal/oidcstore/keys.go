@@ -24,8 +24,8 @@ import (
 )
 
 // KeyRetention is how long an old key stays published after the next one
-// arrives: the longest token lifetime (10 min) plus room for RP JWKS caches.
-const KeyRetention = time.Hour
+// arrives: the access token lifetime plus room for RP JWKS caches.
+const KeyRetention = AccessTokenTTL + 50*time.Minute
 
 // KeyLifetime is how long the newest key signs before RotateDue replaces it.
 const KeyLifetime = 90 * 24 * time.Hour

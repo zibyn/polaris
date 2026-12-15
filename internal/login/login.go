@@ -173,10 +173,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, keyring *crypt.Keyring, issuer
 		// the Application itself (ADR 0015).
 		oidcop.WithClientCredentialsGrant(),
 		// Access tokens are JWTs and not stored: revoking one does nothing,
-		// and they lapse within their 10 minutes.
+		// and they lapse within AccessTokenTTL.
 		oidcop.WithTokenRevocation(func(context.Context, *goidc.Client) bool { return true }),
 		oidcop.WithTokenOptions(func(context.Context, *goidc.Grant, *goidc.Client) goidc.TokenOptions {
-			return goidc.NewJWTTokenOptions(goidc.SigAlgRS256, 600)
+			return goidc.NewJWTTokenOptions(goidc.SigAlgRS256, int(oidcstore.AccessTokenTTL/time.Second))
 		}),
 		oidcop.WithTokenClaims(s.audience),
 		oidcop.WithIDTokenClaims(func(ctx context.Context, g *goidc.Grant) map[string]any {

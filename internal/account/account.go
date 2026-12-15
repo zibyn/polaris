@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,7 +40,7 @@ const Prefix = "/v1/account"
 
 // recent is how long ago a User must have authenticated for a sensitive
 // action (docs/spec/identity.md#换绑与解绑).
-const recent = 10 * time.Minute
+const recent = oidcstore.AccessTokenTTL
 
 // Administrator guards of 两步验证 and Passkeys, the same words in the
 // account center's server-evaluated /me facts and its 409s.
@@ -121,7 +122,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	op(api, http.MethodPost, "send-reauth-code", "/reauth/code", "Send a code to one of the User's Identifiers, to reauthenticate with", s.sendReauthCode)
 	op(api, http.MethodPost, "reauth", "/reauth", "Reauthenticate this Session with a code, the password or a Passkey", s.reauth)
 	op(api, http.MethodPost, "begin-passkey-reauth", "/reauth/passkey", "Begin reauthenticating with one of the User's Passkeys: assertion options for the browser or native App", s.beginPasskeyReauth)
-	// Sensitive actions answer 403 until the User has reauthenticated in the last 10 minutes.
+	// Sensitive actions answer 403 until the User has reauthenticated within recent.
 	op(api, http.MethodPost, "send-identifier-code", "/identifiers/{kind}/code", "Send a code to a phone number or email to bind", s.sendIdentifierCode, http.StatusForbidden, http.StatusConflict)
 	op(api, http.MethodPut, "put-identifier", "/identifiers/{kind}", "Bind a phone number or email with its code, replacing the User's", s.putIdentifier, http.StatusForbidden, http.StatusConflict)
 	op(api, http.MethodDelete, "remove-identifier", "/identifiers/{kind}", "Unbind the User's phone number or email; 409 when it is 两步验证's last factor", s.removeIdentifier, http.StatusForbidden, http.StatusConflict)
@@ -455,7 +456,7 @@ func (s *Service) unbindProvider(ctx context.Context, in *providerPath) (*struct
 }
 
 // fresh refuses a sensitive action unless the User authenticated in this
-// Session within the last 10 minutes.
+// Session within recent.
 func fresh(ctx context.Context) error {
 	if time.Since(callerOf(ctx).authTime) > recent {
 		return huma.Error403Forbidden("请先重新验证身份")
@@ -880,13 +881,13 @@ func (s *Service) deleteOwn(ctx context.Context, sub string) error {
 }
 
 // directDelete is account deletion for Apps: the App's access token, issued
-// in a Session the User signed in to in the last 10 minutes, deletes them.
+// in a Session the User signed in to within recent, deletes them.
 // Errors follow RFC 6750, and RFC 9470 for a sign-in too old.
 func (s *Service) directDelete(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	c, err := s.caller(ctx, "", r.Header.Get("Authorization"))
 	if err == nil && time.Since(c.authTime) > recent {
-		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_user_authentication", error_description="sign in again first", max_age="600"`)
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_user_authentication", error_description="sign in again first", max_age="`+strconv.FormatInt(int64(oidcstore.AccessTokenTTL/time.Second), 10)+`"`)
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
