@@ -155,10 +155,10 @@ curl -X DELETE "$ISSUER/v1/management/users/$SUB/invite" -H "Authorization: Bear
 |---|---|
 | 任一 Role | `GET /me` |
 | `users:read` | `GET /users`、`GET /users/{sub}`、`GET /users/{sub}/sessions`、`GET /users/{sub}/passkeys`、`GET /users/{sub}/external-identities`、`GET /overview`、`GET /roles` |
-| `users:write` | `POST /users`、`POST` / `DELETE /users/{sub}/invite`、`POST /users/{sub}/disable`、`POST /users/{sub}/enable`、`DELETE /users/{sub}`、`DELETE /users/{sub}/2fa`、`PUT /users/{sub}/identifiers/{kind}`、`DELETE /users/{sub}/sessions/{id}`、`DELETE /users/{sub}/passkeys/{id}`、`DELETE /users/{sub}/external-identities/{provider}` |
+| `users:write` | `POST /users`、`POST` / `DELETE /users/{sub}/invite`、`POST /users/{sub}/disable`、`POST /users/{sub}/enable`、`DELETE /users/{sub}`、`DELETE /users/{sub}/2fa`、`PUT /users/{sub}/identifiers/{kind}`、`PATCH /users/{sub}/profile`、`DELETE /users/{sub}/avatar`、`DELETE /users/{sub}/sessions/{id}`、`DELETE /users/{sub}/passkeys/{id}`、`DELETE /users/{sub}/external-identities/{provider}` |
 | `audit:read` | `GET /audit` |
 | `applications:read` | `GET /apis`、`GET /applications`、`GET /applications/{clientId}`、`GET /applications/{clientId}/roles` |
-| `applications:write` | `PUT` / `DELETE /apis/{api}`、`PUT` / `DELETE /apis/{api}/permissions/{key}`、`PUT` / `DELETE /apis/{api}/roles/{key}`、`POST /applications`、`PUT` / `DELETE /applications/{clientId}`、`POST /applications/{clientId}/secret`、`PUT` / `DELETE /applications/{clientId}/brand/logo` |
+| `applications:write` | `PUT` / `DELETE /apis/{api}`、`PUT` / `DELETE /apis/{api}/permissions/{key}`、`PUT` / `DELETE /apis/{api}/roles/{key}`、`POST /applications`、`PUT` / `DELETE /applications/{clientId}`、`POST /applications/{clientId}/secret`、`POST /applications/{clientId}/auth-method`、`PUT` / `DELETE /applications/{clientId}/brand/logo` |
 | `roles:assign` | `PUT /users/{sub}/roles`、`PUT /applications/{clientId}/roles` |
 | `config:read` | `GET /channels`、`GET /providers`、`GET /settings`、`GET /signing-keys` |
 | `config:write` | `PUT` / `DELETE /channels/{kind}`、`POST /channels/{kind}/test`、`POST /providers`、`PUT` / `DELETE /providers/{id}`、`POST /providers/{id}/enable`、`POST /providers/{id}/disable`、`PUT /settings`、`PUT` / `DELETE /settings/brand/logo` |
@@ -167,7 +167,8 @@ curl -X DELETE "$ISSUER/v1/management/users/$SUB/invite" -H "Authorization: Bear
 除表里的 Permission,还有这几条附加规则:
 
 - **给 User 管理员权限**:`PUT /users/{sub}/roles` 设置 Management API 上的 Role 时,除 `roles:assign` 还需 `admin-roles:assign`。
-- **对管理员动手**:目标 User 在 Management API 上持有 Role 时,`users:write` 里的写操作(禁用、删除、重置两步验证、替换登录标识、删除 Passkey、解绑外部账号、发出或撤销邀请)还需 `admin-roles:assign`。
+- **对管理员动手**:目标 User 在 Management API 上持有 Role 时,以下写操作除各自 Permission 外还需 `admin-roles:assign`:`POST /users/{sub}/disable`、`POST /users/{sub}/enable`、`DELETE /users/{sub}`、`DELETE /users/{sub}/2fa`、`PUT /users/{sub}/identifiers/{kind}`、`PATCH /users/{sub}/profile`、`DELETE /users/{sub}/avatar`、`DELETE /users/{sub}/passkeys/{id}`、`DELETE /users/{sub}/external-identities/{provider}`、`POST /users/{sub}/invite`、`DELETE /users/{sub}/invite`。
+- **例外**:`DELETE /users/{sub}/sessions/{id}`(下线单个 Session)不检查 `mayManage`,目标即使是管理员也只需 `users:write`。
 - **改 Management API 自己的定义**:定义、修改或删除 Management API 上的自定义 Role 还需 `admin-roles:assign`;它内置的 API、Permission 与 Role 一律不可改(`409`)。
 - **最后一个所有者**:不能被删除、禁用或降级(`409`)。
 - **两步验证的短信、邮箱因素**:用户详情的 `smsFactor`、`emailFactor` 表示 User 把手机号、邮箱加为了第二因素。`PUT /users/{sub}/identifiers/{kind}` 换号时因素跟到新号码;`DELETE /users/{sub}/2fa` 重置时一并清除这两种因素(Identifier 保留,Passkey 不动)。
