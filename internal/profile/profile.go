@@ -16,7 +16,8 @@ import (
 	"image/png"
 	"io"
 	"net/http"
-	"net/url"
+	"reflect"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata" // zoneinfo is checked against it wherever Polaris runs
@@ -34,16 +35,21 @@ import (
 	"github.com/zibyn/polaris/internal/blob"
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/urlcheck"
+	"github.com/zibyn/polaris/internal/validation"
 )
 
-// Invalid is a nickname or an avatar refused: a 400 with its message.
-type Invalid string
+// Invalid is a nickname or an avatar refused: 400 with its message, or 413
+// for an avatar over the size limit.
+type Invalid = validation.Error
 
-func (e Invalid) Error() string { return string(e) }
+func badRequest(format string, a ...any) Invalid {
+	return Invalid{Status: http.StatusBadRequest, Message: fmt.Sprintf(format, a...)}
+}
 
-const (
-	ErrNotImage      Invalid = "头像须为 JPEG、PNG 或 WebP 图片"
-	ErrImageTooLarge Invalid = "头像不能超过 5 MB"
+var (
+	ErrNotImage      = badRequest("头像须为 JPEG、PNG 或 WebP 图片")
+	ErrImageTooLarge = Invalid{Status: http.StatusRequestEntityTooLarge, Message: "头像不能超过 5 MB"}
 )
 
 // ErrNoUser is a sub with no User.
@@ -64,7 +70,7 @@ const keyPrefix = "avatar/"
 
 // CheckNickname trims a nickname and checks it: at most 32 characters, no
 // control characters. "" clears it.
-func CheckNickname(s string) (string, error) { return checkText("昵称", s, 32, false) }
+func CheckNickname(s string) (string, error) { return checkClaim("nickname", s) }
 
 // checkText trims s and checks it: at most max characters, no control
 // characters but, when multiline, line breaks (kept as \n).
@@ -74,63 +80,59 @@ func checkText(label, s string, max int, multiline bool) (string, error) {
 		s = strings.ReplaceAll(s, "\r\n", "\n")
 	}
 	if utf8.RuneCountInString(s) > max {
-		return "", Invalid(fmt.Sprintf("%s最多 %d 个字符", label, max))
+		return "", badRequest("%s最多 %d 个字符", label, max)
 	}
 	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) && (!multiline || r != '\n') }) >= 0 {
-		return "", Invalid(label + "不能含控制字符")
+		return "", badRequest("%s不能含控制字符", label)
 	}
 	return s, nil
 }
 
 // Address is the address claim (OIDC Core 5.1.1); empty for unset.
 type Address struct {
-	Formatted     string `json:"formatted,omitempty" doc:"The full address to display; may hold line breaks"`
-	StreetAddress string `json:"street_address,omitempty" doc:"Street, house number, apartment; may hold line breaks"`
-	Locality      string `json:"locality,omitempty" doc:"City"`
-	Region        string `json:"region,omitempty" doc:"State, province or prefecture"`
-	PostalCode    string `json:"postal_code,omitempty"`
-	Country       string `json:"country,omitempty" doc:"Country name or code"`
+	Formatted     string `json:"formatted,omitempty" doc:"The full address to display; may hold line breaks" label:"完整地址" rule:"multiline" max:"256"`
+	StreetAddress string `json:"street_address,omitempty" doc:"Street, house number, apartment; may hold line breaks" label:"街道地址" rule:"multiline" max:"256"`
+	Locality      string `json:"locality,omitempty" doc:"City" label:"城市" rule:"text" max:"64"`
+	Region        string `json:"region,omitempty" doc:"State, province or prefecture" label:"省/州" rule:"text" max:"64"`
+	PostalCode    string `json:"postal_code,omitempty" label:"邮编" rule:"text" max:"16"`
+	Country       string `json:"country,omitempty" doc:"Country name or code" label:"国家/地区" rule:"text" max:"64"`
+}
+
+// ClaimFields is the one description of the 用户资料 claims: JSON name, label
+// and validation rule live on each field. T is string on Profile and *string
+// on Patch, so adding a claim is one field here.
+type ClaimFields[T any] struct {
+	Nickname   T        `json:"nickname,omitempty" doc:"Trimmed; at most 32 characters with no control characters" label:"昵称" rule:"text" max:"32"`
+	Name       T        `json:"name,omitempty" doc:"Full name, as the User wants it shown; at most 64 characters" label:"姓名" rule:"text" max:"64"`
+	GivenName  T        `json:"given_name,omitempty" doc:"At most 64 characters" label:"名" rule:"text" max:"64"`
+	FamilyName T        `json:"family_name,omitempty" doc:"At most 64 characters" label:"姓" rule:"text" max:"64"`
+	MiddleName T        `json:"middle_name,omitempty" doc:"At most 64 characters" label:"中间名" rule:"text" max:"64"`
+	Profile    T        `json:"profile,omitempty" doc:"Profile page URL, http(s)" label:"个人主页" rule:"url"`
+	Website    T        `json:"website,omitempty" doc:"Web page or blog URL, http(s)" label:"网站" rule:"url"`
+	Gender     T        `json:"gender,omitempty" doc:"female, male, or anything else the User says; at most 32 characters" label:"性别" rule:"text" max:"32"`
+	Birthdate  T        `json:"birthdate,omitempty" doc:"YYYY-MM-DD, 0000-MM-DD without the year, or YYYY alone" label:"生日" rule:"birthdate"`
+	Zoneinfo   T        `json:"zoneinfo,omitempty" doc:"IANA time zone, such as Asia/Shanghai" label:"时区" rule:"zoneinfo"`
+	Locale     T        `json:"locale,omitempty" doc:"BCP 47 language tag, such as zh-CN" label:"语言" rule:"locale"`
+	Address    *Address `json:"address,omitempty" doc:"Replaces the whole address; {} clears it" label:"地址" rule:"address"`
 }
 
 // Claims are the standard claims kept as they are sent: every profile claim
-// but nickname, picture, preferred_username and updated_at, plus address.
+// but picture, preferred_username and updated_at, plus address.
 type Claims struct {
-	Name       string   `json:"name,omitempty" doc:"Full name, as the User wants it shown"`
-	GivenName  string   `json:"given_name,omitempty"`
-	FamilyName string   `json:"family_name,omitempty"`
-	MiddleName string   `json:"middle_name,omitempty"`
-	Profile    string   `json:"profile,omitempty" doc:"Profile page URL, http(s)"`
-	Website    string   `json:"website,omitempty" doc:"Web page or blog URL, http(s)"`
-	Gender     string   `json:"gender,omitempty" doc:"female, male, or anything else the User says"`
-	Birthdate  string   `json:"birthdate,omitempty" doc:"YYYY-MM-DD, 0000-MM-DD without the year, or YYYY alone"`
-	Zoneinfo   string   `json:"zoneinfo,omitempty" doc:"IANA time zone, such as Asia/Shanghai"`
-	Locale     string   `json:"locale,omitempty" doc:"BCP 47 language tag, such as zh-CN"`
-	Address    *Address `json:"address,omitempty"`
+	ClaimFields[string]
 }
 
 // Profile is the User's 用户资料 as Applications see it, named as the OIDC
 // claims are; empty for unset.
 type Profile struct {
-	Nickname string `json:"nickname,omitempty"`
-	Picture  string `json:"picture,omitempty" doc:"Avatar URL: a 512×512 JPEG; it changes with every upload"`
 	Claims
-	UpdatedAt int64 `json:"updated_at,omitempty" doc:"When 用户资料 last changed, in Unix seconds; absent if it never has"`
+	Picture   string `json:"picture,omitempty" doc:"Avatar URL: a 512×512 JPEG; it changes with every upload"`
+	UpdatedAt int64  `json:"updated_at,omitempty" doc:"When 用户资料 last changed, in Unix seconds; absent if it never has"`
 }
 
 // Patch changes 用户资料: a field left out stays, "" clears it.
 type Patch struct {
-	Nickname   *string  `json:"nickname,omitempty" doc:"Trimmed; at most 32 characters with no control characters"`
-	Name       *string  `json:"name,omitempty" doc:"At most 64 characters"`
-	GivenName  *string  `json:"given_name,omitempty" doc:"At most 64 characters"`
-	FamilyName *string  `json:"family_name,omitempty" doc:"At most 64 characters"`
-	MiddleName *string  `json:"middle_name,omitempty" doc:"At most 64 characters"`
-	Profile    *string  `json:"profile,omitempty" doc:"http(s) URL"`
-	Website    *string  `json:"website,omitempty" doc:"http(s) URL"`
-	Gender     *string  `json:"gender,omitempty" doc:"female, male, or anything else; at most 32 characters"`
-	Birthdate  *string  `json:"birthdate,omitempty" doc:"YYYY-MM-DD, 0000-MM-DD or YYYY"`
-	Zoneinfo   *string  `json:"zoneinfo,omitempty" doc:"IANA time zone"`
-	Locale     *string  `json:"locale,omitempty" doc:"BCP 47 language tag"`
-	Address    *Address `json:"address,omitempty" doc:"Replaces the whole address; {} clears it"`
+	ClaimFields[*string]
 }
 
 type Store struct {
@@ -185,77 +187,117 @@ func (s *Store) Update(ctx context.Context, sub string, p Patch, by audit.Actor)
 }
 
 // params checks every field p sets and sorts them into the claims to set
-// and the ones to clear.
+// and the ones to clear. The field descriptions drive both: one walk over
+// ClaimFields tags validates, trims and canonicalises every claim.
 func (p Patch) params() (sqlc.SetProfileParams, error) {
 	arg := sqlc.SetProfileParams{Clear: []string{}}
-	if p.Nickname != nil {
-		n, err := CheckNickname(*p.Nickname)
-		if err != nil {
-			return arg, err
-		}
-		arg.SetNickname, arg.Nickname = true, n
-	}
 	set := map[string]any{}
-	put := func(key string, v any, empty bool) {
-		if empty {
-			arg.Clear = append(arg.Clear, key)
-		} else {
-			set[key] = v
-		}
-	}
-	for _, f := range []struct {
-		key, label string
-		v          *string
-		check      func(label, s string) (string, error)
-	}{
-		{"name", "姓名", p.Name, text(64)},
-		{"given_name", "名", p.GivenName, text(64)},
-		{"family_name", "姓", p.FamilyName, text(64)},
-		{"middle_name", "中间名", p.MiddleName, text(64)},
-		{"profile", "个人主页", p.Profile, checkURL},
-		{"website", "网站", p.Website, checkURL},
-		{"gender", "性别", p.Gender, text(32)},
-		{"birthdate", "生日", p.Birthdate, checkBirthdate},
-		{"zoneinfo", "时区", p.Zoneinfo, checkZoneinfo},
-		{"locale", "语言", p.Locale, checkLocale},
-	} {
-		if f.v == nil {
-			continue
-		}
-		v, err := f.check(f.label, *f.v)
-		if err != nil {
-			return arg, err
-		}
-		put(f.key, v, v == "")
-	}
-	if a := p.Address; a != nil {
-		var err error
-		for _, f := range []struct {
-			label     string
-			v         *string
-			max       int
-			multiline bool
-		}{
-			{"完整地址", &a.Formatted, 256, true},
-			{"街道地址", &a.StreetAddress, 256, true},
-			{"城市", &a.Locality, 64, false},
-			{"省/州", &a.Region, 64, false},
-			{"邮编", &a.PostalCode, 16, false},
-			{"国家/地区", &a.Country, 64, false},
-		} {
-			if *f.v, err = checkText(f.label, *f.v, f.max, f.multiline); err != nil {
-				return arg, err
+	err := eachField(reflect.ValueOf(p), func(f reflect.StructField, v reflect.Value) error {
+		key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		switch f.Type {
+		case reflect.TypeFor[*string]():
+			if v.IsNil() {
+				return nil
+			}
+			s, err := checkRule(f, v.Elem().String())
+			if err != nil {
+				return err
+			}
+			if key == "nickname" {
+				arg.SetNickname, arg.Nickname = true, s
+				return nil
+			}
+			if s == "" {
+				arg.Clear = append(arg.Clear, key)
+			} else {
+				set[key] = s
+			}
+		case reflect.TypeFor[*Address]():
+			if v.IsNil() {
+				return nil
+			}
+			a := v.Interface().(*Address)
+			if err := eachField(reflect.ValueOf(a).Elem(), func(f reflect.StructField, v reflect.Value) error {
+				s, err := checkRule(f, v.String())
+				if err != nil {
+					return err
+				}
+				v.SetString(s)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if *a == (Address{}) {
+				arg.Clear = append(arg.Clear, key)
+			} else {
+				set[key] = a
 			}
 		}
-		put("address", a, *a == Address{})
+		return nil
+	})
+	if err != nil {
+		return arg, err
 	}
-	var err error
 	arg.Set, err = json.Marshal(set)
 	return arg, err
 }
 
-func text(max int) func(label, s string) (string, error) {
-	return func(label, s string) (string, error) { return checkText(label, s, max, false) }
+// eachField calls fn for every field of v, descending into anonymous embedded
+// structs (ClaimFields is embedded in Patch and Address).
+func eachField(v reflect.Value, fn func(reflect.StructField, reflect.Value) error) error {
+	t := v.Type()
+	for i := range t.NumField() {
+		f := t.Field(i)
+		fv := v.Field(i)
+		if f.Anonymous {
+			if err := eachField(fv, fn); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := fn(f, fv); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkRule validates s with the rule tag on f.
+func checkRule(f reflect.StructField, s string) (string, error) {
+	label := f.Tag.Get("label")
+	switch f.Tag.Get("rule") {
+	case "text", "multiline":
+		max, err := strconv.Atoi(f.Tag.Get("max"))
+		if err != nil {
+			return "", fmt.Errorf("profile: claim %s has bad max %q", f.Name, f.Tag.Get("max"))
+		}
+		return checkText(label, s, max, f.Tag.Get("rule") == "multiline")
+	case "url":
+		return checkURL(label, s)
+	case "birthdate":
+		return checkBirthdate(label, s)
+	case "zoneinfo":
+		return checkZoneinfo(label, s)
+	case "locale":
+		return checkLocale(label, s)
+	}
+	return "", fmt.Errorf("profile: claim %s has no rule", f.Name)
+}
+
+// checkClaim validates s as claim key is defined.
+func checkClaim(key, s string) (string, error) {
+	var f reflect.StructField
+	found := false
+	_ = eachField(reflect.ValueOf(ClaimFields[string]{}), func(sf reflect.StructField, _ reflect.Value) error {
+		if k, _, _ := strings.Cut(sf.Tag.Get("json"), ","); k == key {
+			f, found = sf, true
+		}
+		return nil
+	})
+	if !found {
+		return "", fmt.Errorf("profile: no claim %q", key)
+	}
+	return checkRule(f, s)
 }
 
 // checkURL takes an absolute http(s) URL: Applications show it as a link.
@@ -264,10 +306,8 @@ func checkURL(label, s string) (string, error) {
 	if s == "" {
 		return "", nil
 	}
-	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || len(s) > 2048 ||
-		strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-		return "", Invalid(label + "须为 http(s) 地址")
+	if !urlcheck.Valid(s, urlcheck.Policy{Schemes: []string{"https", "http"}, Host: true, NoSpace: true, MaxLen: 2048}) {
+		return "", badRequest("%s须为 http(s) 地址", label)
 	}
 	return s, nil
 }
@@ -276,7 +316,7 @@ func checkURL(label, s string) (string, error) {
 // (the year alone), as OIDC Core 5.1 has it.
 func checkBirthdate(label, s string) (string, error) {
 	s = strings.TrimSpace(s)
-	bad := Invalid(label + "须为 YYYY-MM-DD、0000-MM-DD 或 YYYY")
+	bad := badRequest("%s须为 YYYY-MM-DD、0000-MM-DD 或 YYYY", label)
 	switch {
 	case s == "":
 		return "", nil
@@ -301,7 +341,7 @@ func checkZoneinfo(label, s string) (string, error) {
 		return "", nil
 	}
 	if _, err := time.LoadLocation(s); err != nil || s == "Local" {
-		return "", Invalid(label + "须为 IANA 时区,如 Asia/Shanghai")
+		return "", badRequest("%s须为 IANA 时区,如 Asia/Shanghai", label)
 	}
 	return s, nil
 }
@@ -314,7 +354,7 @@ func checkLocale(label, s string) (string, error) {
 	}
 	tag, err := language.Parse(s)
 	if err != nil || tag == language.Und {
-		return "", Invalid(label + "须为 BCP 47 语言标签,如 zh-CN")
+		return "", badRequest("%s须为 BCP 47 语言标签,如 zh-CN", label)
 	}
 	return tag.String(), nil
 }
@@ -427,20 +467,7 @@ func Avatar(r io.Reader) ([]byte, error) {
 // Register serves the avatars at /avatars/{key}: public, cached for good
 // (a new upload is a new key).
 func (s *Store) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /avatars/{key}", func(w http.ResponseWriter, r *http.Request) {
-		b, contentType, err := blob.NewPG(s.q).Get(r.Context(), keyPrefix+r.PathValue("key"))
-		if errors.Is(err, blob.ErrNotFound) {
-			http.NotFound(w, r)
-			return
-		} else if err != nil {
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		_, _ = w.Write(b)
-	})
+	blob.Public(mux, "GET /avatars/{key}", keyPrefix, blob.NewPG(s.q), nil)
 }
 
 var fetchClient = &http.Client{Timeout: 10 * time.Second}
@@ -448,7 +475,7 @@ var fetchClient = &http.Client{Timeout: 10 * time.Second}
 // FetchAvatar downloads the image at rawURL, an avatar a Provider named, and
 // re-encodes it as Avatar does; only https.
 func FetchAvatar(ctx context.Context, rawURL string) ([]byte, error) {
-	if u, err := url.Parse(rawURL); err != nil || u.Scheme != "https" {
+	if !urlcheck.Valid(rawURL, urlcheck.Policy{Schemes: []string{"https"}}) {
 		return nil, ErrNotImage
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -470,7 +497,7 @@ func FetchAvatar(ctx context.Context, rawURL string) ([]byte, error) {
 // avatar (from FetchAvatar, nil for none) a Provider brought. A name that
 // fails the checks is left out rather than failing the sign-up.
 func Seed(ctx context.Context, q *sqlc.Queries, sub, name string, avatar []byte) error {
-	if n, err := checkText("姓名", name, 64, false); err == nil && n != "" {
+	if n, err := checkClaim("name", name); err == nil && n != "" {
 		set, _ := json.Marshal(map[string]string{"name": n})
 		if _, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: sub, Set: set, Clear: []string{}}); err != nil {
 			return err

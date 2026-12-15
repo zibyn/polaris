@@ -11,9 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"time"
@@ -27,6 +25,7 @@ import (
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/oidcstore"
+	"github.com/zibyn/polaris/internal/urlcheck"
 )
 
 // ApplicationSettings are what an admin edits on an Application.
@@ -347,17 +346,15 @@ func (st *ApplicationSettings) validate(typ string) error {
 		return identity.Invalid("Account API 只供账号中心使用")
 	}
 	for _, u := range append(append([]string{}, st.RedirectURIs...), st.PostLogoutRedirectURIs...) {
-		if p, err := url.Parse(u); err != nil || !p.IsAbs() || p.Fragment != "" || len(u) > 2048 {
+		if !urlcheck.Valid(u, urlcheck.Policy{Absolute: true, NoFragment: true, MaxLen: 2048}) {
 			return identity.Invalid("回调地址须为完整 URI,不带 #:" + u)
 		}
 	}
-	if st.HomeURL != "" && !homeURL(st.HomeURL) {
+	if st.HomeURL != "" && !urlcheck.Valid(st.HomeURL, urlcheck.Policy{Schemes: []string{"https"}, LocalhostHTTP: true, Host: true, NoFragment: true, MaxLen: 2048}) {
 		return identity.Invalid("首页地址须为 https 地址(localhost 可用 http),不带 #:" + st.HomeURL)
 	}
-	if st.WebhookURL != "" {
-		if p, err := url.Parse(st.WebhookURL); err != nil || (p.Scheme != "https" && p.Scheme != "http") || p.Host == "" {
-			return identity.Invalid("webhook URL 须为 http(s) 地址")
-		}
+	if st.WebhookURL != "" && !urlcheck.Valid(st.WebhookURL, urlcheck.Policy{Schemes: []string{"https", "http"}, Host: true}) {
+		return identity.Invalid("webhook URL 须为 http(s) 地址")
 	}
 	// A confidential Application signs Users in through the browser; the
 	// others' default is the App Session's.
@@ -370,7 +367,7 @@ func (st *ApplicationSettings) validate(typ string) error {
 		if typ != "confidential" {
 			return identity.Invalid("只有 confidential Application 能配置 Back-Channel Logout")
 		}
-		if p, err := url.Parse(st.BackchannelLogoutURI); err != nil || (p.Scheme != "https" && p.Scheme != "http") || p.Host == "" || p.Fragment != "" {
+		if !urlcheck.Valid(st.BackchannelLogoutURI, urlcheck.Policy{Schemes: []string{"https", "http"}, Host: true, NoFragment: true}) {
 			return identity.Invalid("Back-Channel Logout URI 须为 http(s) 地址,不带 #")
 		}
 	}
@@ -398,18 +395,6 @@ func (st *ApplicationSettings) validate(typ string) error {
 		}
 	}
 	return nil
-}
-
-// homeURL reports whether u may be a 首页地址: a link a User follows, so
-// https, except a developer's own machine.
-func homeURL(u string) bool {
-	p, err := url.Parse(u)
-	if err != nil || p.Host == "" || p.Fragment != "" || len(u) > 2048 {
-		return false
-	}
-	h := p.Hostname()
-	ip := net.ParseIP(h)
-	return p.Scheme == "https" || p.Scheme == "http" && (h == "localhost" || ip != nil && ip.IsLoopback())
 }
 
 // saveSettings writes an Application's settings; 0 rows for a built-in or

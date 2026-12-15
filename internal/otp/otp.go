@@ -62,11 +62,10 @@ func (s *Service) Send(ctx context.Context, kind, value, ip string) error {
 	} else if err != nil {
 		return err
 	}
-	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	code, err := NewCode()
 	if err != nil {
 		return err
 	}
-	code := fmt.Sprintf("%06d", n)
 	if err := s.reserve(ctx, value, ip, code); err != nil {
 		return err
 	}
@@ -216,6 +215,17 @@ func (s *Service) Check(ctx context.Context, value, code string) error {
 // hourly cleanup.
 func DeleteExpired(ctx context.Context, pool *pgxpool.Pool) error {
 	return sqlc.New(pool).DeleteExpiredOTP(ctx, int32(day.Seconds()))
+}
+
+// NewCode makes the 6-digit verification code a send carries: a uniform
+// number from 000000 to 999999. Tests and invitations that send a code use
+// it too, so every code has the same shape.
+func NewCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n), nil
 }
 
 func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }

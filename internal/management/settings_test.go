@@ -382,3 +382,29 @@ func TestEnglishTermsSettings(t *testing.T) {
 		t.Errorf("read back: %d %+v", code, got)
 	}
 }
+
+// 协议 URL 须为 https 并带 host; 现有接受范围还允许端口、路径、查询、片段和
+// userinfo (isHTTPS), 这里把这些边界钉住.
+func TestTermsURLBoundaries(t *testing.T) {
+	e := start(t)
+	owner := e.token(e.owner, nil)
+	base := settings{PasswordLogin: "on", DailySendLimit: 1000, AuditRetentionDays: 180, PasskeyLogin: true, OpenRegistration: true}
+	for u, want := range map[string]int{
+		"https://terms.example/t":          204,
+		"https://terms.example:8443/t?x=1": 204,
+		"https://terms.example/t#section":  204,
+		"https://u:p@terms.example/t":      204,
+		"HTTPS://terms.example/t":          204,
+		"http://terms.example/t":           422,
+		"https://":                         422,
+		"https:///path":                    422,
+		"javascript:alert(1)":              422,
+		"relative/path":                    422,
+	} {
+		pol := base
+		pol.TermsURL = u
+		if code := e.call("PUT", owner, "/settings", pol, nil); code != want {
+			t.Errorf("terms URL %q: %d, want %d", u, code, want)
+		}
+	}
+}

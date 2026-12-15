@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/urlcheck"
 )
 
 // ErrNotConfigured: no Channel is enabled for that Identifier kind.
@@ -150,7 +150,7 @@ func (f Field) Check(v string) error {
 			return identity.Invalid(f.Label + " 须为整数")
 		}
 	case "url":
-		if u, err := url.Parse(v); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		if !urlcheck.Valid(v, urlcheck.Policy{Schemes: []string{"https", "http"}, Host: true}) {
 			return identity.Invalid(f.Label + " 须为 http(s) URL")
 		}
 	}

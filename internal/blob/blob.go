@@ -5,6 +5,7 @@ package blob
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/jackc/pgx/v5"
 
@@ -44,3 +45,30 @@ func (p PG) Get(ctx context.Context, key string) ([]byte, string, error) {
 }
 
 func (p PG) Delete(ctx context.Context, key string) error { return p.q.DeleteBlob(ctx, key) }
+
+// Public adds route (a GET pattern with {key}) serving the blobs under prefix
+// publicly, cached for good (a new upload is a new key): store is read at
+// prefix + key, extra headers are added (a Logo's sandbox CSP), and
+// Content-Type comes from the blob. A missing blob is 404; a store error is
+// 503.
+func Public(mux *http.ServeMux, route, prefix string, store Store, extra http.Header) {
+	mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
+		b, contentType, err := store.Get(r.Context(), prefix+r.PathValue("key"))
+		if errors.Is(err, ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		} else if err != nil {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		for k, vs := range extra {
+			for _, v := range vs {
+				w.Header().Add(k, v)
+			}
+		}
+		_, _ = w.Write(b)
+	})
+}

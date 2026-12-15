@@ -632,3 +632,51 @@ func TestApplicationLoginMethods(t *testing.T) {
 		}
 	}
 }
+
+// Redirect URIs are absolute URIs of any scheme, at most 2048 bytes and without
+// a fragment. Webhook URLs are http(s) with a host (fragment and userinfo
+// allowed). Back-Channel Logout URIs are http(s) with a host, without a fragment.
+func TestApplicationURLBoundaries(t *testing.T) {
+	e := start(t)
+	owner := e.token(e.owner, nil)
+	base := map[string]any{"name": "Web", "redirectUris": []string{"https://web.example/cb"}, "postLogoutRedirectUris": []string{},
+		"refreshTokens": true, "appleAppIds": []string{}, "androidApps": []any{}}
+	var created struct {
+		Application struct{ ClientID string }
+	}
+	if code := e.call("POST", owner, "/applications", map[string]any{"type": "confidential", "settings": base}, &created); code != 200 {
+		t.Fatalf("create: %d", code)
+	}
+	path := "/applications/" + created.Application.ClientID
+	put := func(edit func(map[string]any)) int {
+		s := map[string]any{}
+		for k, v := range base {
+			s[k] = v
+		}
+		edit(s)
+		return e.call("PUT", owner, path, s, nil)
+	}
+	long := "https://web.example/" + strings.Repeat("a", 2048-len("https://web.example/"))
+	for name, tc := range map[string]struct {
+		edit func(map[string]any)
+		want int
+	}{
+		"redirect custom scheme": {func(s map[string]any) { s["redirectUris"] = []string{"com.example.app:/cb"} }, 204},
+		"redirect fragment":      {func(s map[string]any) { s["redirectUris"] = []string{"https://web.example/cb#x"} }, 422},
+		"redirect relative":      {func(s map[string]any) { s["redirectUris"] = []string{"/cb"} }, 422},
+		"redirect at 2048":       {func(s map[string]any) { s["redirectUris"] = []string{long} }, 204},
+		"redirect over 2048":     {func(s map[string]any) { s["redirectUris"] = []string{long + "a"} }, 422},
+		"webhook http":           {func(s map[string]any) { s["webhookUrl"], s["webhookSecret"] = "http://web.example/h", "x" }, 204},
+		"webhook fragment":       {func(s map[string]any) { s["webhookUrl"], s["webhookSecret"] = "https://web.example/h#x", "x" }, 204},
+		"webhook userinfo":       {func(s map[string]any) { s["webhookUrl"], s["webhookSecret"] = "https://u:p@web.example/h", "x" }, 204},
+		"webhook no host":        {func(s map[string]any) { s["webhookUrl"], s["webhookSecret"] = "https://", "x" }, 422},
+		"webhook ftp":            {func(s map[string]any) { s["webhookUrl"], s["webhookSecret"] = "ftp://web.example/h", "x" }, 422},
+		"backchannel http":       {func(s map[string]any) { s["backchannelLogoutUri"] = "http://web.example/l" }, 204},
+		"backchannel fragment":   {func(s map[string]any) { s["backchannelLogoutUri"] = "https://web.example/l#x" }, 422},
+		"backchannel no host":    {func(s map[string]any) { s["backchannelLogoutUri"] = "https:///l" }, 422},
+	} {
+		if code := put(tc.edit); code != tc.want {
+			t.Errorf("%s: %d, want %d", name, code, tc.want)
+		}
+	}
+}

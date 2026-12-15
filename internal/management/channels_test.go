@@ -162,6 +162,7 @@ func TestChannelSettingsAreChecked(t *testing.T) {
 		"missing secret":  put("email", "webhook", map[string]string{"url": "https://h.example"}),
 		"bad number":      put("email", "smtp", map[string]string{"host": "h", "port": "abc", "from": "a@example.com"}),
 		"bad URL":         put("email", "webhook", map[string]string{"url": "ftp://h.example", "secret": "s"}),
+		"URL no host":     put("email", "webhook", map[string]string{"url": "https://", "secret": "s"}),
 		"plugin refuses":  put("email", "smtp", map[string]string{"host": "h", "port": "25", "from": "nope"}),
 	} {
 		if code != 422 {
@@ -182,10 +183,51 @@ func TestChannelSettingsAreChecked(t *testing.T) {
 		t.Errorf("after switching: %+v", got.Channels)
 	}
 
-	// Test codes go to a real phone number or email address only.
-	for kind, to := range map[string]string{"email": "not-an-address", "phone": "13800001111"} {
+	// Test codes go to a real phone number or email address only, by the same
+	// Identifier rules as a sign-in code: +86 phone numbers and email addresses.
+	for kind, to := range map[string]string{"email": "not-an-address", "phone": "+14155550100", "phone-mismatch": ""} {
+		if kind == "phone-mismatch" {
+			kind, to = "phone", "a@example.com"
+		}
 		if code := e.call("POST", owner, "/channels/"+kind+"/test", map[string]string{"to": to}, nil); code != 422 {
 			t.Errorf("test send to %s %q: %d, want 422", kind, to, code)
+		}
+	}
+}
+
+// The test send reads the recipient and makes the code as a real sign-in code
+// does: ParseIdentifier trims, normalises and refuses, and the Channel gets
+// the normalised Identifier.
+func TestTestChannelUsesRealIdentifierAndCodeRules(t *testing.T) {
+	e := start(t)
+	owner := e.token(e.owner, nil)
+	type got struct{ To, Code string }
+	inbox := make(chan got, 2)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var p got
+		_ = json.Unmarshal(body, &p)
+		inbox <- p
+	}))
+	t.Cleanup(ts.Close)
+	for _, kind := range []string{"phone", "email"} {
+		cfg := map[string]string{"url": ts.URL, "secret": "s"}
+		if code := e.call("PUT", owner, "/channels/"+kind, map[string]any{"plugin": "webhook", "config": cfg}, nil); code != 204 {
+			t.Fatalf("PUT %s: %d", kind, code)
+		}
+	}
+	for _, tc := range []struct{ kind, to, wantTo string }{
+		{"phone", " 138-0000-1111 ", "+8613800001111"},
+		{"email", " Alice@Example.COM ", "alice@example.com"},
+	} {
+		var out struct{ Code string }
+		if code := e.call("POST", owner, "/channels/"+tc.kind+"/test", map[string]string{"to": tc.to}, &out); code != 200 {
+			t.Errorf("%s %q: %d, want 200", tc.kind, tc.to, code)
+			continue
+		}
+		gotMsg := <-inbox
+		if gotMsg.To != tc.wantTo || gotMsg.Code != out.Code || !regexp.MustCompile(`^\d{6}$`).MatchString(out.Code) {
+			t.Errorf("%s %q: sent %+v, API %q", tc.kind, tc.to, gotMsg, out.Code)
 		}
 	}
 }

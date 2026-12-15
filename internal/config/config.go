@@ -7,9 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"net/url"
 	"os"
 	"strings"
+
+	"github.com/zibyn/polaris/internal/urlcheck"
 )
 
 // DefaultListen is used when POLARIS_LISTEN is unset.
@@ -57,8 +58,7 @@ func Load(getenv func(string) string) (Config, error) {
 }
 
 func checkIssuer(s string) error {
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if !urlcheck.Valid(s, urlcheck.Policy{Schemes: []string{"https"}, Host: true, NoFragment: true, NoUserinfo: true, NoQuery: true}) {
 		return fmt.Errorf("POLARIS_ISSUER must be an https URL without userinfo, query or fragment, got %q", s)
 	}
 	return nil

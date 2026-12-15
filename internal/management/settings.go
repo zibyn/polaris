@@ -3,7 +3,6 @@ package management
 import (
 	"cmp"
 	"context"
-	"net/url"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/urlcheck"
 )
 
 // Policy is the login policy (docs/spec/consoles.md, 安全).
@@ -52,7 +52,7 @@ func (s *Service) putSettings(ctx context.Context, in *policyBody) (*struct{}, e
 		return nil, huma.Error422UnprocessableEntity("填写协议版本时,须同时填写用户协议和隐私政策的 URL")
 	}
 	for _, u := range []string{b.TermsURL, b.PrivacyURL, b.TermsURLEn, b.PrivacyURLEn} {
-		if u != "" && !isHTTPS(u) {
+		if u != "" && !urlcheck.Valid(u, urlcheck.Policy{Schemes: []string{"https"}, Host: true}) {
 			return nil, huma.Error422UnprocessableEntity("协议 URL 须为 https")
 		}
 	}
@@ -105,11 +105,6 @@ func (s *Service) putSettings(ctx context.Context, in *policyBody) (*struct{}, e
 		}
 		return q.DeleteUnusedLogos(ctx)
 	})
-}
-
-func isHTTPS(s string) bool {
-	u, err := url.Parse(s)
-	return err == nil && u.Scheme == "https" && u.Host != ""
 }
 
 type SigningKey struct {

@@ -2,18 +2,15 @@ package management
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
-	"fmt"
-	"math/big"
-	"net/mail"
-	"regexp"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/zibyn/polaris/internal/channel"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/otp"
+	"github.com/zibyn/polaris/internal/validation"
 )
 
 type listChannelsOutput struct {
@@ -64,13 +61,12 @@ type testChannelOutput struct {
 	}
 }
 
-var e164 = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
-
 func (s *Service) testChannel(ctx context.Context, in *testChannelInput) (*testChannelOutput, error) {
-	if in.Kind == "phone" && !e164.MatchString(in.Body.To) {
-		return nil, huma.Error422UnprocessableEntity("手机号须为国际格式,如 +8613800001111")
-	}
-	if a, err := mail.ParseAddress(in.Body.To); in.Kind == "email" && (err != nil || a.Address != in.Body.To) {
+	kind, value, err := identity.ParseIdentifier(in.Body.To)
+	if err != nil || kind != in.Kind {
+		if in.Kind == "phone" {
+			return nil, huma.Error422UnprocessableEntity("手机号须为国际格式,如 +8613800001111")
+		}
 		return nil, huma.Error422UnprocessableEntity("邮箱格式不对")
 	}
 	ch, err := s.channels.Channel(ctx, in.Kind)
@@ -79,13 +75,13 @@ func (s *Service) testChannel(ctx context.Context, in *testChannelInput) (*testC
 	} else if err != nil {
 		return nil, err
 	}
-	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	code, err := otp.NewCode()
 	if err != nil {
 		return nil, err
 	}
 	out := &testChannelOutput{}
-	out.Body.Code = fmt.Sprintf("%06d", n)
-	if err := ch.Send(ctx, in.Body.To, out.Body.Code); err != nil {
+	out.Body.Code = code
+	if err := ch.Send(ctx, value, out.Body.Code); err != nil {
 		return nil, huma.Error502BadGateway("发送失败:" + err.Error())
 	}
 	// Nothing in PG changed, so there is no transaction to share; the
@@ -94,10 +90,11 @@ func (s *Service) testChannel(ctx context.Context, in *testChannelInput) (*testC
 	return out, s.q.Audit(ctx, sqlc.AuditParams{Event: "channel.tested", Detail: detail})
 }
 
-// invalid turns an error safe to show the admin into a 422.
+// invalid turns a validation error safe to show the admin into its HTTP
+// status (422 for an Invalid).
 func invalid(err error) error {
-	if msg, ok := errors.AsType[identity.Invalid](err); ok {
-		return huma.Error422UnprocessableEntity(string(msg))
+	if status, msg, ok := validation.Status(err); ok {
+		return huma.NewError(status, msg)
 	}
 	return err
 }

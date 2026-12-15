@@ -1114,7 +1114,7 @@
             "description": "Replaces the whole address; {} clears it"
           },
           "birthdate": {
-            "description": "YYYY-MM-DD, 0000-MM-DD or YYYY",
+            "description": "YYYY-MM-DD, 0000-MM-DD without the year, or YYYY alone",
             "type": "string"
           },
           "family_name": {
@@ -1122,7 +1122,7 @@
             "type": "string"
           },
           "gender": {
-            "description": "female, male, or anything else; at most 32 characters",
+            "description": "female, male, or anything else the User says; at most 32 characters",
             "type": "string"
           },
           "given_name": {
@@ -1130,7 +1130,7 @@
             "type": "string"
           },
           "locale": {
-            "description": "BCP 47 language tag",
+            "description": "BCP 47 language tag, such as zh-CN",
             "type": "string"
           },
           "middle_name": {
@@ -1138,7 +1138,7 @@
             "type": "string"
           },
           "name": {
-            "description": "At most 64 characters",
+            "description": "Full name, as the User wants it shown; at most 64 characters",
             "type": "string"
           },
           "nickname": {
@@ -1146,15 +1146,15 @@
             "type": "string"
           },
           "profile": {
-            "description": "http(s) URL",
+            "description": "Profile page URL, http(s)",
             "type": "string"
           },
           "website": {
-            "description": "http(s) URL",
+            "description": "Web page or blog URL, http(s)",
             "type": "string"
           },
           "zoneinfo": {
-            "description": "IANA time zone",
+            "description": "IANA time zone, such as Asia/Shanghai",
             "type": "string"
           }
         },
@@ -1838,7 +1838,8 @@
         "additionalProperties": false,
         "properties": {
           "address": {
-            "$ref": "#/components/schemas/Address"
+            "$ref": "#/components/schemas/Address",
+            "description": "Replaces the whole address; {} clears it"
           },
           "birthdate": {
             "description": "YYYY-MM-DD, 0000-MM-DD without the year, or YYYY alone",
@@ -1858,13 +1859,15 @@
             "type": "boolean"
           },
           "family_name": {
+            "description": "At most 64 characters",
             "type": "string"
           },
           "gender": {
-            "description": "female, male, or anything else the User says",
+            "description": "female, male, or anything else the User says; at most 32 characters",
             "type": "string"
           },
           "given_name": {
+            "description": "At most 64 characters",
             "type": "string"
           },
           "hasPassword": {
@@ -1893,13 +1896,15 @@
             "type": "string"
           },
           "middle_name": {
+            "description": "At most 64 characters",
             "type": "string"
           },
           "name": {
-            "description": "Full name, as the User wants it shown",
+            "description": "Full name, as the User wants it shown; at most 64 characters",
             "type": "string"
           },
           "nickname": {
+            "description": "Trimmed; at most 32 characters with no control characters",
             "type": "string"
           },
           "pending": {

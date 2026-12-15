@@ -14,6 +14,7 @@ import (
 	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/oidcstore"
 	"github.com/zibyn/polaris/internal/profile"
+	"github.com/zibyn/polaris/internal/validation"
 )
 
 // ProfilePath is the direct auth API's 用户资料, for Apps: PATCH changes
@@ -58,11 +59,11 @@ func (s *Service) removeAvatar(ctx context.Context, _ *struct{}) (*profileOutput
 	return s.profileOf(ctx, sub)
 }
 
-// profileErr is 400 for a field or an avatar refused.
+// profileErr maps a refused field or avatar to its HTTP status (400, or 413
+// for an avatar over the size limit).
 func profileErr(err error) error {
-	var invalid profile.Invalid
-	if errors.As(err, &invalid) {
-		return huma.Error400BadRequest(invalid.Error())
+	if status, msg, ok := validation.Status(err); ok {
+		return huma.NewError(status, msg)
 	}
 	return err
 }
@@ -83,7 +84,6 @@ func (s *Service) registerDirectProfile(mux *http.ServeMux) {
 			if err == nil {
 				p, err = s.profiles.Get(ctx, c.sub)
 			}
-			var invalid profile.Invalid
 			switch {
 			case err == nil:
 				w.Header().Set("Content-Type", "application/json")
@@ -91,24 +91,23 @@ func (s *Service) registerDirectProfile(mux *http.ServeMux) {
 			case errors.Is(err, oidcstore.ErrToken):
 				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 				w.WriteHeader(http.StatusUnauthorized)
-			case errors.As(err, &invalid):
-				status := http.StatusBadRequest
-				if errors.Is(err, profile.ErrImageTooLarge) {
-					status = http.StatusRequestEntityTooLarge
+			default:
+				status, msg, ok := validation.Status(err)
+				if !ok {
+					slog.Error("direct profile", "err", err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(status)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_request", "error_description": err.Error()})
-			default:
-				slog.Error("direct profile", "err", err)
-				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_request", "error_description": msg})
 			}
 		}
 	}
 	mux.HandleFunc("PATCH "+ProfilePath, direct(func(r *http.Request, sub string) error {
 		var body profile.Patch
 		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
-			return profile.Invalid("请求体须为 JSON 对象,如 {\"nickname\": \"...\"}")
+			return profile.Invalid{Status: http.StatusBadRequest, Message: "请求体须为 JSON 对象,如 {\"nickname\": \"...\"}"}
 		}
 		return s.profiles.Update(r.Context(), sub, body, audit.User(sub))
 	}))

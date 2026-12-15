@@ -6,7 +6,6 @@ package brand
 import (
 	"bytes"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"html/template"
 	"math"
@@ -147,19 +146,5 @@ func isSVG(b []byte) bool {
 // changes, and the sandbox keeps an SVG's scripts from running even when
 // it is opened on its own.
 func Serve(mux *http.ServeMux, q *sqlc.Queries) {
-	mux.HandleFunc("GET /brand-logos/{key}", func(w http.ResponseWriter, r *http.Request) {
-		b, contentType, err := blob.NewPG(q).Get(r.Context(), KeyPrefix+r.PathValue("key"))
-		if errors.Is(err, blob.ErrNotFound) {
-			http.NotFound(w, r)
-			return
-		} else if err != nil {
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("Content-Security-Policy", "sandbox")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		_, _ = w.Write(b)
-	})
+	blob.Public(mux, "GET /brand-logos/{key}", KeyPrefix, blob.NewPG(q), http.Header{"Content-Security-Policy": {"sandbox"}})
 }

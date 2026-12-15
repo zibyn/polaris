@@ -91,3 +91,31 @@ func TestLoadKeyFileAndProxies(t *testing.T) {
 		t.Fatalf("proxies = %s", s)
 	}
 }
+
+// POLARIS_ISSUER is an https URL with a host, without userinfo, query or
+// fragment; a path and port are part of the issuer and allowed.
+func TestIssuerBoundaries(t *testing.T) {
+	for _, u := range []string{
+		"https://auth.example.com",
+		"https://auth.example.com:8443/path",
+		"https://localhost:8443",
+		"HTTPS://auth.example.com",
+	} {
+		if _, err := Load(env(map[string]string{"POLARIS_ISSUER": u})); err != nil {
+			t.Errorf("accepted %q: %v", u, err)
+		}
+	}
+	for _, u := range []string{
+		"http://auth.example.com",
+		"https://u:p@auth.example.com",
+		"https://auth.example.com?x=1",
+		"https://auth.example.com#x",
+		"https:///path",
+		"/path",
+		"",
+	} {
+		if _, err := Load(env(map[string]string{"POLARIS_ISSUER": u})); err == nil {
+			t.Errorf("rejected %q accepted", u)
+		}
+	}
+}

@@ -378,3 +378,32 @@ func TestAdminDeletingUserRevokes(t *testing.T) {
 		t.Errorf("unlinked: %v", unlinked)
 	}
 }
+
+// A Provider URL field is http(s) with a host; userinfo, query and fragment
+// are accepted as before.
+func TestProviderURLBoundaries(t *testing.T) {
+	e := start(t)
+	owner := e.token(e.owner, nil)
+	for name, tc := range map[string]struct {
+		issuer string
+		want   int
+	}{
+		"https":     {"https://accounts.example/issuer", 204},
+		"http":      {"http://localhost:8080", 204},
+		"userinfo":  {"https://u:p@accounts.example/issuer", 204},
+		"fragment":  {"https://accounts.example/issuer#x", 204},
+		"ftp":       {"ftp://accounts.example", 422},
+		"no host":   {"https://", 422},
+		"relative":  {"/issuer", 422},
+		"not a url": {"not a url", 422},
+	} {
+		body := google(map[string]string{"issuer": tc.issuer})
+		body["id"] = "p"
+		if code := e.call("POST", owner, "/providers", body, nil); code != tc.want {
+			t.Errorf("%s: %d, want %d", name, code, tc.want)
+		}
+		if tc.want == 204 {
+			e.call("DELETE", owner, "/providers/p", nil, nil)
+		}
+	}
+}
