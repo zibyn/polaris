@@ -2,13 +2,36 @@ package polaris_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	polaris "github.com/zibyn/polaris/sdk/go"
 )
+
+type accessTokenVectors struct {
+	Issuer   string             `json:"issuer"`
+	Audience string             `json:"audience"`
+	JWKS     jose.JSONWebKeySet `json:"jwks"`
+	Cases    []struct {
+		Name    string   `json:"name"`
+		Token   string   `json:"token"`
+		Require []string `json:"require"`
+		Expect  struct {
+			Status int `json:"status"`
+			Claims *struct {
+				Sub          string   `json:"sub"`
+				ClientID     string   `json:"client_id"`
+				Entitlements []string `json:"entitlements"`
+			} `json:"claims"`
+		} `json:"expect"`
+	} `json:"cases"`
+}
 
 func newVerifier(t *testing.T, op *fakeOP) *polaris.Verifier {
 	t.Helper()
@@ -34,52 +57,38 @@ func call(v *polaris.Verifier, token string, entitlements ...string) (int, *pola
 	return rec.Code, got
 }
 
-func TestValidAccessTokenPassesWithItsClaims(t *testing.T) {
-	op := startFakeOP(t)
-	v := newVerifier(t, op)
-	code, c := call(v, op.accessToken(t, map[string]any{"entitlements": []string{"orders:read", "orders:write"}}), "orders:read", "orders:write")
-	if code != 200 || c == nil {
-		t.Fatalf("code %d, claims %v", code, c)
+func TestAccessTokenVectors(t *testing.T) {
+	raw, err := os.ReadFile("../testdata/access-token-vectors.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if c.Sub != "user-1" || c.ClientID != clientID || len(c.Entitlements) != 2 {
-		t.Fatalf("claims %+v", c)
+	var vectors accessTokenVectors
+	if err := json.Unmarshal(raw, &vectors); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestM2MTokenWithoutEntitlementsPasses(t *testing.T) {
-	op := startFakeOP(t)
-	code, c := call(newVerifier(t, op), op.accessToken(t, map[string]any{"sub": "m2m-app", "client_id": "m2m-app", "entitlements": nil}))
-	if code != 200 || c.Sub != "m2m-app" || len(c.Entitlements) != 0 {
-		t.Fatalf("code %d, claims %+v", code, c)
+	startFakeOPWithJWKS(t, vectors.Issuer, vectors.JWKS)
+	v, err := polaris.NewVerifier(context.Background(), vectors.Issuer, vectors.Audience)
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestInvalidOrMissingAccessTokenIs401(t *testing.T) {
-	op := startFakeOP(t)
-	v := newVerifier(t, op)
-	stranger := newKey(t, "k1") // same kid, key not in the JWKS
-	now := time.Now().Unix()
-	for name, tok := range map[string]string{
-		"missing":       "",
-		"garbage":       "not-a-jwt",
-		"wrong aud":     op.accessToken(t, map[string]any{"aud": "https://other.example.com"}),
-		"wrong iss":     op.accessToken(t, map[string]any{"iss": "https://evil.example.com"}),
-		"wrong typ":     op.accessToken(t, map[string]any{"typ": "JWT"}),
-		"logout token":  op.logoutToken(t, map[string]any{"aud": api}),
-		"expired":       op.accessToken(t, map[string]any{"exp": now - 60}),
-		"no client_id":  op.accessToken(t, map[string]any{"client_id": nil}),
-		"bad signature": op.sign(t, "at+jwt", map[string]any{"iss": op.URL, "aud": api, "sub": "u", "client_id": "c", "exp": now + 600}, &stranger),
-	} {
-		if code, _ := call(v, tok, "orders:read"); code != 401 {
-			t.Errorf("%s: code %d, want 401", name, code)
-		}
-	}
-}
-
-func TestMissingEntitlementIs403(t *testing.T) {
-	op := startFakeOP(t)
-	if code, _ := call(newVerifier(t, op), op.accessToken(t, nil), "orders:read", "orders:write"); code != 403 {
-		t.Fatalf("code %d, want 403", code)
+	for _, tc := range vectors.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			code, claims := call(v, tc.Token, tc.Require...)
+			if code != tc.Expect.Status {
+				t.Fatalf("status %d, want %d", code, tc.Expect.Status)
+			}
+			if tc.Expect.Status != http.StatusOK {
+				return
+			}
+			want := tc.Expect.Claims
+			if want == nil || claims == nil {
+				t.Fatalf("claims %v, want %+v", claims, want)
+			}
+			if claims.Sub != want.Sub || claims.ClientID != want.ClientID ||
+				!slices.Equal(claims.Entitlements, want.Entitlements) {
+				t.Fatalf("claims %+v, want %+v", *claims, *want)
+			}
+		})
 	}
 }
 

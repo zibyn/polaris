@@ -11,7 +11,12 @@ export const api = "api://orders";
 
 type Grant = { sub: string; nonce: string; scope: string };
 
-export async function startFakeOP(port = 0) {
+export type FakeOPOptions = {
+	/** Replaces the generated JWKS the OP serves. */
+	jwks?: { keys: Record<string, unknown>[] };
+};
+
+export async function startFakeOP(port = 0, options: FakeOPOptions = {}) {
 	const { privateKey, publicKey } = await generateKeyPair("RS256");
 	const jwk = {
 		...(await exportJWK(publicKey)),
@@ -113,7 +118,7 @@ export async function startFakeOP(port = 0) {
 					code_challenge_methods_supported: ["S256"],
 				});
 			case "/jwks":
-				return json(200, { keys: [jwk] });
+				return json(200, options.jwks ?? { keys: [jwk] });
 			case "/authorize": {
 				// The User is already signed in: straight back with a code.
 				op.authorizeParams = url.searchParams;
