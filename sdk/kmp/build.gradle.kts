@@ -9,6 +9,26 @@ plugins {
   id("com.vanniktech.maven.publish") version "0.37.0"
 }
 
+// SDK_VERSION is generated from VERSION_NAME so a release changes one place.
+val sdkVersionDir = layout.buildDirectory.dir("generated/sdkVersion/kotlin")
+val generateSdkVersion = tasks.register("generateSdkVersion") {
+  val versionName = providers.gradleProperty("VERSION_NAME").get()
+  inputs.property("versionName", versionName)
+  outputs.dir(sdkVersionDir)
+  doLast {
+    val dir = sdkVersionDir.get().asFile.resolve("com/zibyn/polaris")
+    dir.mkdirs()
+    dir.resolve("SdkVersion.kt").writeText(
+      """
+      |package com.zibyn.polaris
+      |
+      |// Generated from VERSION_NAME in gradle.properties; do not edit.
+      |internal const val SDK_VERSION: String = "$versionName"
+      |""".trimMargin(),
+    )
+  }
+}
+
 kotlin {
   explicitApi()
   android {
@@ -25,6 +45,9 @@ kotlin {
     }
   }
   sourceSets {
+    commonMain {
+      kotlin.srcDir(generateSdkVersion)
+    }
     commonMain.dependencies {
       api("io.ktor:ktor-client-core:3.6.0")
       implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")

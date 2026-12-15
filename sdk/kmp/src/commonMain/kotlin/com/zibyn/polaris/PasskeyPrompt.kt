@@ -32,3 +32,8 @@ public interface PasskeyPrompt {
    */
   public suspend fun get(optionsJson: String): String?
 }
+
+// The system sheet, or the exception when this device or App has none.
+internal fun systemPasskeys(passkeys: PasskeyPrompt?): PasskeyPrompt =
+  passkeys?.takeIf { it.available }
+    ?: throw PolarisException(PolarisException.PASSKEY_UNAVAILABLE, "this device has no system Passkey sheet")
