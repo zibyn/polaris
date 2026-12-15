@@ -15,6 +15,7 @@ import (
 
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/webhook/facts"
 )
 
 type setUserRolesInput struct {
@@ -163,7 +164,8 @@ func (s *Service) deleteAPI(ctx context.Context, in *struct {
 		return nil, err
 	}
 	n, err := s.q.DeleteAPI(ctx, sqlc.DeleteAPIParams{Identifier: in.API, Force: in.Force, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type,
-		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0})
+		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+		DeliveryPayload: facts.UserUpdated("", "roles").Payload(), DeliverySubKey: facts.SubKey})
 	switch {
 	case isFKViolation(err):
 		return nil, huma.Error409Conflict("还有 Application 以它为默认 API")
@@ -254,7 +256,8 @@ func (s *Service) deleteRole(ctx context.Context, in *struct {
 		return nil, errBuiltin
 	}
 	if n, err := s.q.DeleteRole(ctx, sqlc.DeleteRoleParams{Api: in.API, Key: in.Key, Force: in.Force, ByID: callerActor(ctx).ID, ByType: callerActor(ctx).Type,
-		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0}); err != nil {
+		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+		DeliveryPayload: facts.UserUpdated("", "roles").Payload(), DeliverySubKey: facts.SubKey}); err != nil {
 		return nil, err
 	} else if n == 0 {
 		return nil, huma.Error409Conflict(heldBy(r.Users, r.Applications) + ";确认后连同分配一起删除")

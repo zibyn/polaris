@@ -54,7 +54,7 @@ WITH gone AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT @delivery_id::text || ':' || gone.user_id || ':' || a.client_id, a.client_id,
            @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('type', 'user.updated', 'sub', gone.user_id, 'changed', ARRAY[@kind::text])
+           @delivery_payload::jsonb
     FROM gone JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)

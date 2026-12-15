@@ -184,7 +184,7 @@ WITH gone AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT $3::text || ':' || gone.user_id || ':' || a.client_id, a.client_id,
            $4::text, $5::int,
-           jsonb_build_object('type', 'user.updated', 'sub', gone.user_id, 'changed', ARRAY[$1::text])
+           $6::jsonb
     FROM gone JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -197,6 +197,7 @@ type RemoveIdentifierParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayload  []byte
 }
 
 // Audited as done by the User; queues user.updated.
@@ -207,6 +208,7 @@ func (q *Queries) RemoveIdentifier(ctx context.Context, arg RemoveIdentifierPara
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayload,
 	)
 	if err != nil {
 		return 0, err

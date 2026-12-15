@@ -8,6 +8,7 @@ import (
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/dbtest"
 	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/webhook/facts"
 )
 
 // 待激活 is one predicate across queries: status pending and not disabled;
@@ -102,6 +103,7 @@ func TestWebhookFanOutIDs(t *testing.T) {
 	if err := q.BindIdentifier(ctx, sqlc.BindIdentifierParams{
 		UserID: "ALICE", Kind: "email", Value: "alice@example.com", SecondFactor: false,
 		DeliveryID: "go-generated", DeliveryKind: "webhook", DeliveryAttempts: 0,
+		DeliveryPayload: facts.UserUpdated("ALICE", "email").Payload(),
 	}); err != nil {
 		t.Fatal(err)
 	}

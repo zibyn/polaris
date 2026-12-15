@@ -78,12 +78,12 @@ func (q *Queries) AssignRole(ctx context.Context, arg AssignRoleParams) error {
 const bindIdentifier = `-- name: BindIdentifier :exec
 WITH put AS (
     INSERT INTO identifiers (user_id, kind, value, second_factor)
-    VALUES ($2, $5, $6, $7)
+    VALUES ($2, $6, $7, $8)
 )
 INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
 SELECT $1::text || ':' || $2::text || ':' || a.client_id, a.client_id,
        $3::text, $4::int,
-       jsonb_build_object('type', 'user.updated', 'sub', $2::text, 'changed', ARRAY[$5::text])
+       $5::jsonb
     FROM applications a
     WHERE a.webhook_url IS NOT NULL
 `
@@ -93,6 +93,7 @@ type BindIdentifierParams struct {
 	UserID           string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayload  []byte
 	Kind             string
 	Value            string
 	SecondFactor     bool
@@ -106,6 +107,7 @@ func (q *Queries) BindIdentifier(ctx context.Context, arg BindIdentifierParams) 
 		arg.UserID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayload,
 		arg.Kind,
 		arg.Value,
 		arg.SecondFactor,
@@ -286,7 +288,7 @@ WITH put AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT $7::text || ':' || put.user_id || ':' || a.client_id, a.client_id,
            $8::text, $9::int,
-           jsonb_build_object('type', 'user.updated', 'sub', put.user_id, 'changed', ARRAY[$1::text])
+           $10::jsonb
     FROM put JOIN applications a ON a.webhook_url IS NOT NULL
     WHERE NOT EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = put.user_id AND i.kind = $1 AND i.value = $4)
 )
@@ -304,6 +306,7 @@ type ReplaceIdentifierParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayload  []byte
 }
 
 // Sets a User's Identifier of a kind, replacing the one they had. Audited
@@ -320,6 +323,7 @@ func (q *Queries) ReplaceIdentifier(ctx context.Context, arg ReplaceIdentifierPa
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayload,
 	)
 	if err != nil {
 		return 0, err

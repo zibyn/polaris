@@ -22,6 +22,7 @@ import (
 	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/webhook/facts"
 )
 
 // ManagementAPI is the built-in API whose Roles make a User an admin.
@@ -327,6 +328,7 @@ func (s *Store) AddIdentifier(ctx context.Context, sub, kind, value string) erro
 	err := s.q.BindIdentifier(ctx, sqlc.BindIdentifierParams{
 		UserID: sub, Kind: kind, Value: value, SecondFactor: false,
 		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+		DeliveryPayload: facts.UserUpdated(sub, kind).Payload(),
 	})
 	if isUniqueViolation(err) {
 		return ErrIdentifierTaken

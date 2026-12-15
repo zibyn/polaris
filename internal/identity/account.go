@@ -14,6 +14,7 @@ import (
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/oidcstore/session"
 	"github.com/zibyn/polaris/internal/profile"
+	"github.com/zibyn/polaris/internal/webhook/facts"
 )
 
 const (
@@ -75,6 +76,7 @@ func (s *Store) RemoveIdentifier(ctx context.Context, sub, kind string, before I
 		return bound(q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{
 			UserID: sub, Kind: kind,
 			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+			DeliveryPayload: facts.UserUpdated(sub, kind).Payload(),
 		}))
 	})
 }
@@ -158,6 +160,7 @@ func (s *Store) ReplaceIdentifier(ctx context.Context, sub, kind, value string, 
 	_, err := s.q.ReplaceIdentifier(ctx, sqlc.ReplaceIdentifierParams{
 		UserID: sub, Kind: kind, Value: value, SecondFactor: false, ByID: by.ID, ByType: by.Type,
 		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+		DeliveryPayload: facts.UserUpdated(sub, kind).Payload(),
 	})
 	if isUniqueViolation(err) {
 		return ErrIdentifierTaken
@@ -198,9 +201,14 @@ func (s *Store) guardOwners(ctx context.Context, change func(*sqlc.Queries) erro
 func (s *Store) SetDisabled(ctx context.Context, sub string, disabled bool, by audit.Actor) error {
 	return s.guardOwners(ctx, func(q *sqlc.Queries) error {
 		deliveryID := rand.Text()
+		event := "user.enabled"
+		if disabled {
+			event = "user.disabled"
+		}
 		n, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{
 			UserID: sub, Disabled: disabled, ByID: by.ID, ByType: by.Type,
 			DeliveryID: deliveryID, DeliveryKind: "webhook", DeliveryAttempts: 0,
+			DeliveryPayload: facts.UserEvent(event, sub).Payload(),
 		})
 		if err != nil {
 			return err
@@ -227,6 +235,7 @@ func (s *Store) Delete(ctx context.Context, sub string, by audit.Actor) error {
 		_, err := q.DeleteUser(ctx, sqlc.DeleteUserParams{
 			UserID: sub, ByID: by.ID, ByType: by.Type,
 			DeliveryID: deliveryID, DeliveryKind: "webhook", DeliveryAttempts: 0,
+			DeliveryPayload: facts.UserEvent("user.deleted", sub).Payload(),
 		})
 		return err
 	})
@@ -245,6 +254,7 @@ func (s *Store) SetRoles(ctx context.Context, sub, api string, roles []string, b
 		err := q.SetUserRoles(ctx, sqlc.SetUserRolesParams{
 			UserID: sub, Api: api, Roles: roles, ByID: by.ID, ByType: by.Type,
 			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+			DeliveryPayload: facts.UserUpdated(sub, "roles").Payload(),
 		})
 		if isFKViolation(err) {
 			return ErrNoSuchRole

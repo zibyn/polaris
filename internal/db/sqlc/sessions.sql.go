@@ -122,13 +122,13 @@ WITH ended AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT $3::text || $4::text || e.id || ':' || a.client_id, a.client_id,
            $5::text, $6::int,
-           jsonb_build_object('sub', e.user_id, 'sid', e.id)
+           $7::jsonb -> e.id
     FROM ended e
     JOIN applications a
       ON a.backchannel_logout_uri IS NOT NULL
-     AND (a.client_id = ANY($7::text[])
+     AND (a.client_id = ANY($8::text[])
           OR a.client_id IN (SELECT sa.client_id FROM session_applications sa WHERE sa.session_id = e.id))
-    WHERE e.id = ANY($8::text[])
+    WHERE e.id = ANY($9::text[])
 )
 SELECT ended.id, ended.user_id FROM ended ORDER BY ended.id
 `
@@ -140,6 +140,7 @@ type EndSessionsParams struct {
 	DeliverySep      string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayloads []byte
 	DirectClients    []string
 	LiveIds          []string
 }
@@ -161,6 +162,7 @@ func (q *Queries) EndSessions(ctx context.Context, arg EndSessionsParams) ([]End
 		arg.DeliverySep,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayloads,
 		arg.DirectClients,
 		arg.LiveIds,
 	)

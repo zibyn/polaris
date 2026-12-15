@@ -25,7 +25,7 @@ func TestSessionSqlSingleDefinition(t *testing.T) {
 		}
 		src := string(b)
 		least += strings.Count(src, strings.ToUpper("least")+"(")
-		logouts += strings.Count(src, "jsonb_build_object('sub', e.user_id, 'sid', e.id)")
+		logouts += strings.Count(src, "@delivery_payloads")
 		liveness += len(live.FindAllStringIndex(src, -1))
 	}
 	if least != 0 {
@@ -35,6 +35,6 @@ func TestSessionSqlSingleDefinition(t *testing.T) {
 		t.Errorf("%d session liveness predicate(s) in SQL, want them only in the Go helper", liveness)
 	}
 	if logouts != 1 {
-		t.Errorf("logout enqueue appears %d times in queries, want 1 shared statement", logouts)
+		t.Errorf("logout enqueue payload appears %d times in queries, want 1 shared statement", logouts)
 	}
 }

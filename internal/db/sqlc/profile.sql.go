@@ -19,7 +19,7 @@ WITH put AS (
 ), hooks AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT $4::text || ':' || u.id || ':' || a.client_id, a.client_id, $5::text, $6::int,
-           jsonb_build_object('type', 'user.updated', 'sub', u.id, 'changed', '{profile}'::text[])
+           $7::jsonb
     FROM put, users u JOIN applications a ON a.webhook_url IS NOT NULL
     WHERE u.id = put.id AND u.avatar IS DISTINCT FROM NULLIF($1::text, '')
 )
@@ -33,6 +33,7 @@ type SetAvatarParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayload  []byte
 }
 
 // Queues user.updated (changed: profile) when the avatar changes. No row
@@ -46,6 +47,7 @@ func (q *Queries) SetAvatar(ctx context.Context, arg SetAvatarParams) (int64, er
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayload,
 	)
 	if err != nil {
 		return 0, err
@@ -66,7 +68,7 @@ WITH put AS (
 ), hooks AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT $6::text || ':' || u.id || ':' || a.client_id, a.client_id, $7::text, $8::int,
-           jsonb_build_object('type', 'user.updated', 'sub', u.id, 'changed', '{profile}'::text[])
+           $9::jsonb
     FROM users u JOIN applications a ON a.webhook_url IS NOT NULL
     WHERE u.id = $5 AND (
         ($1::boolean AND u.nickname IS DISTINCT FROM NULLIF($2::text, ''))
@@ -84,6 +86,7 @@ type SetProfileParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayload  []byte
 }
 
 // Sets the nickname when set_nickname, merges set into the profile claims
@@ -100,6 +103,7 @@ func (q *Queries) SetProfile(ctx context.Context, arg SetProfileParams) (int64, 
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayload,
 	)
 	if err != nil {
 		return 0, err

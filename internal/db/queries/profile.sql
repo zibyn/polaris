@@ -23,7 +23,7 @@ WITH put AS (
 ), hooks AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT @delivery_id::text || ':' || u.id || ':' || a.client_id, a.client_id, @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('type', 'user.updated', 'sub', u.id, 'changed', '{profile}'::text[])
+           @delivery_payload::jsonb
     FROM users u JOIN applications a ON a.webhook_url IS NOT NULL
     WHERE u.id = @user_id AND (
         (@set_nickname::boolean AND u.nickname IS DISTINCT FROM NULLIF(@nickname::text, ''))
@@ -42,7 +42,7 @@ WITH put AS (
 ), hooks AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT @delivery_id::text || ':' || u.id || ':' || a.client_id, a.client_id, @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('type', 'user.updated', 'sub', u.id, 'changed', '{profile}'::text[])
+           @delivery_payload::jsonb
     FROM put, users u JOIN applications a ON a.webhook_url IS NOT NULL
     WHERE u.id = put.id AND u.avatar IS DISTINCT FROM NULLIF(@avatar::text, '')
 )

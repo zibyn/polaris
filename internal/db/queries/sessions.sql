@@ -80,7 +80,7 @@ WITH ended AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT @delivery_id::text || @delivery_sep::text || e.id || ':' || a.client_id, a.client_id,
            @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('sub', e.user_id, 'sid', e.id)
+           @delivery_payloads::jsonb -> e.id
     FROM ended e
     JOIN applications a
       ON a.backchannel_logout_uri IS NOT NULL

@@ -27,6 +27,7 @@ import (
 	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/oidcstore"
+	"github.com/zibyn/polaris/internal/webhook/facts"
 )
 
 const (
@@ -117,8 +118,8 @@ func (s *Sender) send(ctx context.Context, d sqlc.ClaimDeliveriesRow) error {
 
 func (s *Sender) request(ctx context.Context, d sqlc.ClaimDeliveriesRow) (*http.Request, error) {
 	if d.Kind == "logout" {
-		var p struct{ Sub, Sid string }
-		if err := json.Unmarshal(d.Payload, &p); err != nil {
+		p, err := facts.Parse(d.Payload)
+		if err != nil {
 			return nil, err
 		}
 		token, err := s.keys.LogoutToken(ctx, s.issuer, d.ClientID, p.Sub, p.Sid)
@@ -152,18 +153,11 @@ func (s *Sender) request(ctx context.Context, d sqlc.ClaimDeliveriesRow) (*http.
 	return req, nil
 }
 
-// facts are what a delivery keeps of a User event (and the sub of a logout).
-type facts struct {
-	Type    string   `json:"type"`
-	Sub     string   `json:"sub"`
-	Changed []string `json:"changed"`
-}
-
 // eventBody is the webhook's JSON (docs/spec/protocol.md#webhook), the same
 // bytes on every attempt: the event's facts and when it happened.
 func eventBody(d sqlc.ClaimDeliveriesRow) ([]byte, error) {
-	var f facts
-	if err := json.Unmarshal(d.Payload, &f); err != nil {
+	f, err := facts.Parse(d.Payload)
+	if err != nil {
 		return nil, err
 	}
 	type data struct {
@@ -195,8 +189,7 @@ func sign(secret []byte, id, ts string, body []byte) string {
 // drop gives up on a delivery, audited so that admins see which
 // Application missed which User's event or logout.
 func (s *Sender) drop(ctx context.Context, d sqlc.ClaimDeliveriesRow) error {
-	var f facts // a logout token's has its sub too
-	_ = json.Unmarshal(d.Payload, &f)
+	f, _ := facts.Parse(d.Payload)
 	detail, _ := json.Marshal(map[string]string{"application": d.ClientID, "id": d.ID, "kind": d.Kind})
 	sub := f.Sub
 	if err := s.q.Audit(ctx, sqlc.AuditParams{Event: "webhook.failed", Sub: pgtype.Text{String: sub, Valid: true}, Detail: detail}); err != nil {

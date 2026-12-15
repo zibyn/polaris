@@ -89,7 +89,7 @@ WITH gone AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT @delivery_id::text || ':' || @user_id::text || ':' || a.client_id, a.client_id,
            @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('type', 'user.updated', 'sub', @user_id::text, 'changed', '{roles}'::text[])
+           @delivery_payload::jsonb
     FROM applications a
     WHERE a.webhook_url IS NOT NULL AND (EXISTS (SELECT 1 FROM gone) OR EXISTS (SELECT 1 FROM added))
 )
@@ -139,7 +139,7 @@ WITH gone AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT @delivery_id::text || ':' || h.user_id || ':' || a.client_id, a.client_id,
            @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('type', 'user.updated', 'sub', h.user_id, 'changed', '{roles}'::text[])
+           jsonb_set(@delivery_payload::jsonb, ARRAY[@delivery_sub_key::text], to_jsonb(h.user_id))
     FROM (SELECT DISTINCT ur.user_id FROM user_roles ur JOIN gone ON ur.api = gone.identifier) h JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -200,7 +200,7 @@ WITH gone AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT @delivery_id::text || ':' || ur.user_id || ':' || a.client_id, a.client_id,
            @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('type', 'user.updated', 'sub', ur.user_id, 'changed', '{roles}'::text[])
+           jsonb_set(@delivery_payload::jsonb, ARRAY[@delivery_sub_key::text], to_jsonb(ur.user_id))
     FROM user_roles ur JOIN gone ON ur.api = gone.api AND ur.role = gone.key JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -340,7 +340,7 @@ WITH changed AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT @delivery_id::text || ':u:' || changed.id || ':' || a.client_id, a.client_id,
            @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('type', CASE WHEN @disabled::boolean THEN 'user.disabled' ELSE 'user.enabled' END, 'sub', changed.id)
+           @delivery_payload::jsonb
     FROM changed JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -363,7 +363,7 @@ WITH gone AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT @delivery_id::text || ':u:' || gone.id || ':' || a.client_id, a.client_id,
            @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('type', 'user.deleted', 'sub', gone.id)
+           @delivery_payload::jsonb
     FROM gone JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)

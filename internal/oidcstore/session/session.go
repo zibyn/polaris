@@ -4,6 +4,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/webhook/facts"
 )
 
 // LapsesAt is when a Session lapses unless it is used again: its idle
@@ -135,6 +137,7 @@ type Ended struct {
 func End(ctx context.Context, q *sqlc.Queries, states []State, o EndOptions) ([]Ended, error) {
 	var ids, live []string
 	var now time.Time
+	payloads := map[string]facts.Facts{}
 	for _, st := range states {
 		if st.EndedAt.Valid {
 			continue
@@ -143,6 +146,7 @@ func End(ctx context.Context, q *sqlc.Queries, states []State, o EndOptions) ([]
 		ids = append(ids, st.ID)
 		if liveNow {
 			live = append(live, st.ID)
+			payloads[st.ID] = facts.Logout(st.UserID, st.ID)
 		}
 		if now.IsZero() {
 			now = st.Now
@@ -154,12 +158,16 @@ func End(ctx context.Context, q *sqlc.Queries, states []State, o EndOptions) ([]
 	if live == nil {
 		live = []string{}
 	}
+	payloadJSON, err := json.Marshal(payloads)
+	if err != nil {
+		return nil, err
+	}
 	direct := o.DirectClients
 	if direct == nil {
 		direct = []string{}
 	}
 	rows, err := q.EndSessions(ctx, sqlc.EndSessionsParams{
-		Now: TS(now), Ids: ids, LiveIds: live,
+		Now: TS(now), Ids: ids, LiveIds: live, DeliveryPayloads: payloadJSON,
 		DeliveryID: o.DeliveryID, DeliverySep: o.DeliverySep, DeliveryKind: o.DeliveryKind,
 		DeliveryAttempts: o.DeliveryAttempts, DirectClients: direct,
 	})

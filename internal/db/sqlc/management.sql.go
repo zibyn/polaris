@@ -105,7 +105,7 @@ WITH gone AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT $5::text || ':' || h.user_id || ':' || a.client_id, a.client_id,
            $6::text, $7::int,
-           jsonb_build_object('type', 'user.updated', 'sub', h.user_id, 'changed', '{roles}'::text[])
+           jsonb_set($8::jsonb, ARRAY[$9::text], to_jsonb(h.user_id))
     FROM (SELECT DISTINCT ur.user_id FROM user_roles ur JOIN gone ON ur.api = gone.identifier) h JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -120,6 +120,8 @@ type DeleteAPIParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayload  []byte
+	DeliverySubKey   string
 }
 
 // Its Permissions, Roles and their assignments go with it, but only when
@@ -134,6 +136,8 @@ func (q *Queries) DeleteAPI(ctx context.Context, arg DeleteAPIParams) (int64, er
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayload,
+		arg.DeliverySubKey,
 	)
 	if err != nil {
 		return 0, err
@@ -203,7 +207,7 @@ WITH gone AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT $6::text || ':' || ur.user_id || ':' || a.client_id, a.client_id,
            $7::text, $8::int,
-           jsonb_build_object('type', 'user.updated', 'sub', ur.user_id, 'changed', '{roles}'::text[])
+           jsonb_set($9::jsonb, ARRAY[$10::text], to_jsonb(ur.user_id))
     FROM user_roles ur JOIN gone ON ur.api = gone.api AND ur.role = gone.key JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -219,6 +223,8 @@ type DeleteRoleParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayload  []byte
+	DeliverySubKey   string
 }
 
 // Its assignments go with it (user_roles and application_roles cascade), but
@@ -234,6 +240,8 @@ func (q *Queries) DeleteRole(ctx context.Context, arg DeleteRoleParams) (int64, 
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayload,
+		arg.DeliverySubKey,
 	)
 	if err != nil {
 		return 0, err
@@ -264,7 +272,7 @@ WITH gone AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT $4::text || ':u:' || gone.id || ':' || a.client_id, a.client_id,
            $5::text, $6::int,
-           jsonb_build_object('type', 'user.deleted', 'sub', gone.id)
+           $7::jsonb
     FROM gone JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -278,6 +286,7 @@ type DeleteUserParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayload  []byte
 }
 
 // Deletes a User with everything of theirs (foreign keys cascade); their
@@ -294,6 +303,7 @@ func (q *Queries) DeleteUser(ctx context.Context, arg DeleteUserParams) (int64, 
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayload,
 	)
 	if err != nil {
 		return 0, err
@@ -1175,7 +1185,7 @@ WITH changed AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT $5::text || ':u:' || changed.id || ':' || a.client_id, a.client_id,
            $6::text, $7::int,
-           jsonb_build_object('type', CASE WHEN $1::boolean THEN 'user.disabled' ELSE 'user.enabled' END, 'sub', changed.id)
+           $8::jsonb
     FROM changed JOIN applications a ON a.webhook_url IS NOT NULL
 )
 INSERT INTO audit_log (event, sub, detail)
@@ -1191,6 +1201,7 @@ type SetUserDisabledParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayload  []byte
 }
 
 // Disables or restores a User; disabling ends all their Sessions through
@@ -1205,6 +1216,7 @@ func (q *Queries) SetUserDisabled(ctx context.Context, arg SetUserDisabledParams
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayload,
 	)
 	if err != nil {
 		return 0, err
@@ -1226,7 +1238,7 @@ WITH gone AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT $6::text || ':' || $1::text || ':' || a.client_id, a.client_id,
            $7::text, $8::int,
-           jsonb_build_object('type', 'user.updated', 'sub', $1::text, 'changed', '{roles}'::text[])
+           $9::jsonb
     FROM applications a
     WHERE a.webhook_url IS NOT NULL AND (EXISTS (SELECT 1 FROM gone) OR EXISTS (SELECT 1 FROM added))
 )
@@ -1243,6 +1255,7 @@ type SetUserRolesParams struct {
 	DeliveryID       string
 	DeliveryKind     string
 	DeliveryAttempts int32
+	DeliveryPayload  []byte
 }
 
 // Makes roles a User's Roles on an API; audited with who did it, and queues
@@ -1257,6 +1270,7 @@ func (q *Queries) SetUserRoles(ctx context.Context, arg SetUserRolesParams) erro
 		arg.DeliveryID,
 		arg.DeliveryKind,
 		arg.DeliveryAttempts,
+		arg.DeliveryPayload,
 	)
 	return err
 }

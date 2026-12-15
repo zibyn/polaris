@@ -14,6 +14,7 @@ import (
 
 	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/webhook/facts"
 )
 
 // The instance always keeps one usable owner: disabling, deleting or
@@ -165,7 +166,7 @@ func TestConcurrentChangesKeepInvariants(t *testing.T) {
 		}
 		disable := func(sub string) func(*sqlc.Queries) error {
 			return func(q *sqlc.Queries) error {
-				_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user", DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0})
+				_, err := q.SetUserDisabled(ctx, sqlc.SetUserDisabledParams{UserID: sub, Disabled: true, ByID: "ADMIN", ByType: "user", DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0, DeliveryPayload: facts.UserEvent("user.disabled", sub).Payload()})
 				return err
 			}
 		}
@@ -185,7 +186,7 @@ func TestConcurrentChangesKeepInvariants(t *testing.T) {
 		}
 		remove := func(kind string) func(*sqlc.Queries) error {
 			return func(q *sqlc.Queries) error {
-				return bound(q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: sub, Kind: kind, DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0}))
+				return bound(q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: sub, Kind: kind, DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0, DeliveryPayload: facts.UserUpdated(sub, kind).Payload()}))
 			}
 		}
 		pair(t, ErrLastLoginPath, func(c func(*sqlc.Queries) error) error {

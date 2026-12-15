@@ -37,6 +37,7 @@ import (
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/urlcheck"
 	"github.com/zibyn/polaris/internal/validation"
+	"github.com/zibyn/polaris/internal/webhook/facts"
 )
 
 // Invalid is a nickname or an avatar refused: 400 with its message, or 413
@@ -176,6 +177,7 @@ func (s *Store) Update(ctx context.Context, sub string, p Patch, by audit.Actor)
 	}
 	arg.UserID = sub
 	arg.DeliveryID, arg.DeliveryKind, arg.DeliveryAttempts = rand.Text(), "webhook", 0
+	arg.DeliveryPayload = facts.UserUpdated(sub, "profile").Payload()
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if n, err := q.SetProfile(ctx, arg); err != nil {
@@ -393,7 +395,8 @@ func (s *Store) replaceAvatar(ctx context.Context, sub, key string, put func(blo
 			return err
 		}
 		if n, err := q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: sub, Avatar: key, Old: old,
-			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0}); err != nil {
+			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+			DeliveryPayload: facts.UserUpdated(sub, "profile").Payload()}); err != nil {
 			return err
 		} else if n == 0 {
 			return db.ErrConflict // replaced or deleted since UserAvatar; rolls back the new blob
@@ -502,7 +505,8 @@ func Seed(ctx context.Context, q *sqlc.Queries, sub, name string, avatar []byte)
 	if n, err := checkClaim("name", name); err == nil && n != "" {
 		set, _ := json.Marshal(map[string]string{"name": n})
 		if _, err := q.SetProfile(ctx, sqlc.SetProfileParams{UserID: sub, Set: set, Clear: []string{},
-			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0}); err != nil {
+			DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+			DeliveryPayload: facts.UserUpdated(sub, "profile").Payload()}); err != nil {
 			return err
 		}
 	}
@@ -514,6 +518,7 @@ func Seed(ctx context.Context, q *sqlc.Queries, sub, name string, avatar []byte)
 		return err
 	}
 	_, err := q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: sub, Avatar: key, Old: "",
-		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0})
+		DeliveryID: rand.Text(), DeliveryKind: "webhook", DeliveryAttempts: 0,
+		DeliveryPayload: facts.UserUpdated(sub, "profile").Payload()})
 	return err
 }

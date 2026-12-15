@@ -9,6 +9,7 @@ import (
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/dbtest"
 	"github.com/zibyn/polaris/internal/db/sqlc"
+	"github.com/zibyn/polaris/internal/webhook/facts"
 )
 
 // Each optimistic write (ADR 0030) goes through with what it read still
@@ -79,10 +80,10 @@ func TestOptimisticWritesRefuseStaleReads(t *testing.T) {
 		}, 0},
 
 		{"avatar replacing none", func() (int64, error) {
-			return q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "avatar/a", Old: "", DeliveryID: "d", DeliveryKind: "webhook"})
+			return q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "avatar/a", Old: "", DeliveryID: "d", DeliveryKind: "webhook", DeliveryPayload: facts.UserUpdated("ALICE", "profile").Payload()})
 		}, 1},
 		{"avatar replacing none, again", func() (int64, error) {
-			return q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "avatar/b", Old: "", DeliveryID: "d", DeliveryKind: "webhook"})
+			return q.SetAvatar(ctx, sqlc.SetAvatarParams{UserID: "ALICE", Avatar: "avatar/b", Old: "", DeliveryID: "d", DeliveryKind: "webhook", DeliveryPayload: facts.UserUpdated("ALICE", "profile").Payload()})
 		}, 0},
 
 		{"settings with the Logo read", settings(""), 1},

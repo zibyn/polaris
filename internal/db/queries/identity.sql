@@ -33,7 +33,7 @@ WITH put AS (
 INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
 SELECT @delivery_id::text || ':' || @user_id::text || ':' || a.client_id, a.client_id,
        @delivery_kind::text, @delivery_attempts::int,
-       jsonb_build_object('type', 'user.updated', 'sub', @user_id::text, 'changed', ARRAY[@kind::text])
+       @delivery_payload::jsonb
     FROM applications a
     WHERE a.webhook_url IS NOT NULL;
 
@@ -50,7 +50,7 @@ WITH put AS (
     INSERT INTO webhook_deliveries (id, client_id, kind, attempts, payload)
     SELECT @delivery_id::text || ':' || put.user_id || ':' || a.client_id, a.client_id,
            @delivery_kind::text, @delivery_attempts::int,
-           jsonb_build_object('type', 'user.updated', 'sub', put.user_id, 'changed', ARRAY[@kind::text])
+           @delivery_payload::jsonb
     FROM put JOIN applications a ON a.webhook_url IS NOT NULL
     WHERE NOT EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = put.user_id AND i.kind = @kind AND i.value = @value)
 )
