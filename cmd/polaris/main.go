@@ -29,6 +29,7 @@ import (
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/login"
+	"github.com/zibyn/polaris/internal/login/direct"
 	"github.com/zibyn/polaris/internal/management"
 	"github.com/zibyn/polaris/internal/metrics"
 	"github.com/zibyn/polaris/internal/oidcstore"
@@ -121,6 +122,11 @@ func serve() error {
 		return err
 	}
 
+	directSvc := direct.New(cfg.Issuer, direct.Deps{
+		Pool: pool, Keys: keys, OIDC: oidc, Provider: auth.OIDCProvider(), IDs: ids, TwoFactor: twoFactor,
+		Codes: codes, PoW: work, Providers: providers, Passkeys: passkeys, Profiles: profiles,
+	})
+
 	spa, err := webHandler(cfg.DevWebURL)
 	if err != nil {
 		return err
@@ -136,7 +142,7 @@ func serve() error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: server.New(pool.Ping, spa, cfg.TrustedProxies, auth.Register,
-			managementSvc.Register, accountSvc.Register),
+			directSvc.Register, managementSvc.Register, accountSvc.Register),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second, // fits a ~2 MB logo upload; no WriteTimeout
 		IdleTimeout:       120 * time.Second,

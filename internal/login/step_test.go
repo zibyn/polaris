@@ -17,6 +17,7 @@ import (
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/dbtest"
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/login/flow"
 	"github.com/zibyn/polaris/internal/oidcstore"
 	"github.com/zibyn/polaris/internal/otp"
 	"github.com/zibyn/polaris/internal/passkey"
@@ -128,14 +129,14 @@ func TestNextStep(t *testing.T) {
 		name     string
 		setup    func(*testing.T) (sub string, amr []string)
 		signedIn bool
-		want     step
+		want     flow.Step
 	}{
 		{
 			name: "nothing left",
 			setup: func(t *testing.T) (string, []string) {
 				return active(t, "phone", phone()), []string{"pwd"}
 			},
-			want: stepDone,
+			want: flow.StepDone,
 		},
 		{
 			name: "待激活 before 两步验证 and the rest",
@@ -146,7 +147,7 @@ func TestNextStep(t *testing.T) {
 				terms(t)
 				return sub, []string{"pwd"}
 			},
-			want: stepSetPassword,
+			want: flow.StepSetPassword,
 		},
 		{
 			name: "两步验证 before 同意协议 and 绑手机号",
@@ -157,7 +158,7 @@ func TestNextStep(t *testing.T) {
 				terms(t)
 				return sub, []string{"pwd"}
 			},
-			want: stepTwoFactor,
+			want: flow.StepTwoFactor,
 		},
 		{
 			name: "mfa in amr clears 两步验证",
@@ -167,7 +168,7 @@ func TestNextStep(t *testing.T) {
 				requirePhone(t)
 				return sub, []string{"mfa"}
 			},
-			want: stepPhone,
+			want: flow.StepPhone,
 		},
 		{
 			name: "同意协议 before 绑手机号",
@@ -176,7 +177,7 @@ func TestNextStep(t *testing.T) {
 				terms(t)
 				return active(t, "email", unique("phone")), []string{"pwd"}
 			},
-			want: stepConsent,
+			want: flow.StepConsent,
 		},
 		{
 			name: "绑手机号 after 同意协议",
@@ -187,7 +188,7 @@ func TestNextStep(t *testing.T) {
 				terms(t)
 				return sub, []string{"pwd"}
 			},
-			want: stepPhone,
+			want: flow.StepPhone,
 		},
 		{
 			name: "同意协议 alone",
@@ -195,7 +196,7 @@ func TestNextStep(t *testing.T) {
 				terms(t)
 				return active(t, "phone", phone()), []string{"pwd"}
 			},
-			want: stepConsent,
+			want: flow.StepConsent,
 		},
 		{
 			name: "already signed in skips 两步验证",
@@ -205,7 +206,7 @@ func TestNextStep(t *testing.T) {
 				return sub, []string{"pwd"}
 			},
 			signedIn: true,
-			want:     stepDone,
+			want:     flow.StepDone,
 		},
 		{
 			name: "already signed in still binds a phone",
@@ -214,7 +215,7 @@ func TestNextStep(t *testing.T) {
 				return active(t, "email", unique("signed-in-phone")), []string{"pwd"}
 			},
 			signedIn: true,
-			want:     stepPhone,
+			want:     flow.StepPhone,
 		},
 		{
 			name: "already signed in still agrees to the terms",
@@ -223,19 +224,19 @@ func TestNextStep(t *testing.T) {
 				return active(t, "phone", phone()), []string{"pwd"}
 			},
 			signedIn: true,
-			want:     stepConsent,
+			want:     flow.StepConsent,
 		},
 	}
 
-	names := map[step]string{
-		stepDone: "done", stepSetPassword: "setPassword", stepTwoFactor: "totp",
-		stepPhone: "phone", stepConsent: "consent",
+	names := map[flow.Step]string{
+		flow.StepDone: "done", flow.StepSetPassword: "setPassword", flow.StepTwoFactor: "totp",
+		flow.StepPhone: "phone", flow.StepConsent: "consent",
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			reset(t)
 			sub, amr := tc.setup(t)
-			got, err := s.nextStep(ctx, sub, amr, tc.signedIn)
+			got, err := s.flow.NextStep(ctx, sub, amr, tc.signedIn)
 			if err != nil {
 				t.Fatal(err)
 			}

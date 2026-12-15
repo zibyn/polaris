@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/login/flow"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 )
 
@@ -49,8 +50,8 @@ func (s *Service) setup(w http.ResponseWriter, r *http.Request) {
 		// than asked to type it again, as an accepted invite is; whatever
 		// else a login needs first (nextStep) leaves it to the login page.
 		amr := []string{string(goidc.AMRPassword)}
-		what, err := s.nextStep(r.Context(), sub, amr, false)
-		if err == nil && what == stepDone {
+		what, err := s.flow.NextStep(r.Context(), sub, amr, false)
+		if err == nil && what == flow.StepDone {
 			_, err = s.newSession(w, r, identity.ConsoleClientID, sub, time.Now(), amr, identity.MethodPassword)
 		}
 		if err != nil {

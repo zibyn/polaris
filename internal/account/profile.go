@@ -3,24 +3,13 @@ package account
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
-	"io"
-	"log/slog"
-	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/zibyn/polaris/internal/audit"
-	"github.com/zibyn/polaris/internal/oidcstore"
 	"github.com/zibyn/polaris/internal/profile"
 	"github.com/zibyn/polaris/internal/validation"
 )
-
-// ProfilePath is the direct auth API's 用户资料, for Apps: PATCH changes
-// the fields it names; PUT and DELETE on ProfilePath + "/avatar" upload and remove the
-// avatar.
-const ProfilePath = "/v1/auth/profile"
 
 type profileInput struct{ Body profile.Patch }
 
@@ -66,55 +55,4 @@ func profileErr(err error) error {
 		return huma.NewError(status, msg)
 	}
 	return err
-}
-
-// registerDirectProfile serves the direct auth API's 用户资料: an App's
-// access token changes the User it was issued to, whatever its audience,
-// while its Session lives. Each answers with the Profile as it now stands.
-// Errors follow RFC 6750, as directDelete's do.
-func (s *Service) registerDirectProfile(mux *http.ServeMux) {
-	direct := func(change func(r *http.Request, sub string) error) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			ctx := r.Context()
-			c, err := s.caller(ctx, "", r.Header.Get("Authorization"))
-			if err == nil {
-				err = change(r, c.sub)
-			}
-			var p profile.Profile
-			if err == nil {
-				p, err = s.profiles.Get(ctx, c.sub)
-			}
-			switch {
-			case err == nil:
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(p)
-			case errors.Is(err, oidcstore.ErrToken):
-				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
-				w.WriteHeader(http.StatusUnauthorized)
-			default:
-				status, msg, ok := validation.Status(err)
-				if !ok {
-					slog.Error("direct profile", "err", err)
-					w.WriteHeader(http.StatusInternalServerError)
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(status)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_request", "error_description": msg})
-			}
-		}
-	}
-	mux.HandleFunc("PATCH "+ProfilePath, direct(func(r *http.Request, sub string) error {
-		var body profile.Patch
-		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
-			return profile.Invalid{Status: http.StatusBadRequest, Message: "请求体须为 JSON 对象,如 {\"nickname\": \"...\"}"}
-		}
-		return s.profiles.Update(r.Context(), sub, body, audit.User(sub))
-	}))
-	mux.HandleFunc("PUT "+ProfilePath+"/avatar", direct(func(r *http.Request, sub string) error {
-		return s.profiles.SetAvatar(r.Context(), sub, r.Body, audit.User(sub))
-	}))
-	mux.HandleFunc("DELETE "+ProfilePath+"/avatar", direct(func(r *http.Request, sub string) error {
-		return s.profiles.RemoveAvatar(r.Context(), sub, audit.User(sub))
-	}))
 }

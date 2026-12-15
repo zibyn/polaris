@@ -2,6 +2,7 @@ package login
 
 import (
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/login/flow"
 	"github.com/zibyn/polaris/internal/otp"
 	"github.com/zibyn/polaris/internal/passkey"
 	"github.com/zibyn/polaris/internal/pow"
@@ -96,14 +97,14 @@ var messagesEN = map[string]string{
 	"出错了，请稍后重试": "Something went wrong. Try again later.",
 	"外部登录未完成，请返回应用重新登录": "The external sign-in did not finish. Go back to the app and sign in again.",
 	"登录已过期，请返回应用重新登录":   "This sign-in has expired. Go back to the app and sign in again.",
-	errNoMethod:                 "This app has no sign-in method available. Contact your admin.",
-	string(errMethodNotAllowed): "This app does not allow this sign-in method",
-	string(errAgree):            "Please read and agree to the Terms of Service and Privacy Policy first",
-	string(errNoCode):           "This account cannot sign in with a code",
-	string(errTOTPTries):        "Too many wrong two-factor codes. Sign in again.",
-	string(errNoProvider):       "This external sign-in method has been turned off",
-	string(errProviderDown):     "Cannot reach this external sign-in method. Try again later.",
-	string(errNotOffered):       "This way cannot complete two-factor authentication for this sign-in",
+	flow.ErrNoMethod:                 "This app has no sign-in method available. Contact your admin.",
+	string(flow.ErrMethodNotAllowed): "This app does not allow this sign-in method",
+	string(errAgree):                 "Please read and agree to the Terms of Service and Privacy Policy first",
+	string(errNoCode):                "This account cannot sign in with a code",
+	string(errTOTPTries):             "Too many wrong two-factor codes. Sign in again.",
+	string(errNoProvider):            "This external sign-in method has been turned off",
+	string(errProviderDown):          "Cannot reach this external sign-in method. Try again later.",
+	string(flow.ErrNotOffered):       "This way cannot complete two-factor authentication for this sign-in",
 
 	// Errors from the stores behind the pages.
 	string(identity.ErrSetupToken):         "Invalid setup token",

@@ -39,6 +39,7 @@ import (
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/login"
+	"github.com/zibyn/polaris/internal/login/direct"
 	"github.com/zibyn/polaris/internal/oidcstore"
 	"github.com/zibyn/polaris/internal/otp"
 	"github.com/zibyn/polaris/internal/passkey"
@@ -106,11 +107,15 @@ func start(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	directSvc := direct.New(issuer, direct.Deps{
+		Pool: pool, Keys: keys, OIDC: oidc, Provider: auth.OIDCProvider(), IDs: ids, TwoFactor: twoFactor,
+		Codes: codes, PoW: work, Providers: providers, Passkeys: passkeys, Profiles: profiles,
+	})
 	accountSvc := account.New(issuer, account.Deps{
 		Pool: pool, Keys: keys, IDs: ids, TwoFactor: twoFactor,
 		Codes: codes, Providers: providers, Passkeys: passkeys, Profiles: profiles,
 	})
-	ts.Config.Handler = server.New(pool.Ping, http.NotFoundHandler(), nil, auth.Register, accountSvc.Register)
+	ts.Config.Handler = server.New(pool.Ping, http.NotFoundHandler(), nil, auth.Register, directSvc.Register, accountSvc.Register)
 	e := &env{t: t, pool: pool, keyring: keyring, issuer: issuer, keys: keys, ids: ids, providers: providers, inbox: &inbox{codes: map[string]string{}}, cookies: map[string]string{}}
 	hook := httptest.NewServer(e.inbox)
 	t.Cleanup(hook.Close)

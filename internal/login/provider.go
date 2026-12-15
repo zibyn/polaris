@@ -8,6 +8,7 @@ import (
 	"net/url"
 
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/login/flow"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 	"github.com/zibyn/polaris/internal/provider"
 )
@@ -69,7 +70,7 @@ func (s *Service) providerCallback(w http.ResponseWriter, r *http.Request) {
 		s.page(w, r, "", "", http.StatusInternalServerError, "message", "出错了，请稍后重试")
 		return
 	}
-	as.Store = map[string]any{storeFederated: f.Sub, storeMethod: identity.ProviderMethod(id), storeBinder: hex.EncodeToString(hash(b))}
+	as.Store = map[string]any{storeFederated: f.Sub, storeMethod: identity.ProviderMethod(id), storeBinder: hex.EncodeToString(flow.Hash(b))}
 	if err := s.store.SaveSession(ctx, as); err != nil {
 		slog.Error("provider login", "err", err)
 		s.page(w, r, as.UILocales, as.ClientID, http.StatusInternalServerError, "message", "出错了，请稍后重试")

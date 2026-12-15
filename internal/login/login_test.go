@@ -31,6 +31,7 @@ import (
 	"github.com/zibyn/polaris/internal/db/dbtest"
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/login"
+	"github.com/zibyn/polaris/internal/login/direct"
 	"github.com/zibyn/polaris/internal/oidcstore"
 	"github.com/zibyn/polaris/internal/otp"
 	"github.com/zibyn/polaris/internal/passkey"
@@ -116,8 +117,12 @@ func start(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	directSvc := direct.New(issuer, direct.Deps{
+		Pool: pool, Keys: keys, OIDC: oidc, Provider: auth.OIDCProvider(), IDs: ids, TwoFactor: twoFactor,
+		Codes: codes, PoW: work, Providers: providers, Passkeys: passkeys, Profiles: profiles,
+	})
 	// Loopback is a trusted proxy, so a test may come from any e.ip.
-	ts.Config.Handler = server.New(pool.Ping, http.NotFoundHandler(), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, auth.Register)
+	ts.Config.Handler = server.New(pool.Ping, http.NotFoundHandler(), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, auth.Register, directSvc.Register)
 	e := &env{t: t, issuer: issuer, client: client, ids: ids, prov: providers, pool: pool, inbox: &inbox{codes: map[string]string{}}}
 	e.newBrowser()
 	hook := httptest.NewServer(e.inbox)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/login/flow"
 	"github.com/zibyn/polaris/internal/twofactor"
 )
 
@@ -64,12 +65,12 @@ func (s *Service) acceptInvite(w http.ResponseWriter, r *http.Request) {
 	// anything left, the account center's own sign-in runs it — the password
 	// they just set is what they use.
 	amr := []string{twofactor.FactorEmail.AMR()}
-	what, err := s.nextStep(r.Context(), sub, amr, false)
+	what, err := s.flow.NextStep(r.Context(), sub, amr, false)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if what == stepDone {
+	if what == flow.StepDone {
 		if _, err := s.newSession(w, r, identity.AccountClientID, sub, time.Now(), amr, identity.MethodEmail); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return

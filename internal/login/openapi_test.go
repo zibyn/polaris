@@ -38,7 +38,7 @@ func TestAuthOpenAPIMatchesHandlers(t *testing.T) {
 	}
 
 	// The challenge endpoint's form parameters are exactly what challenge.go reads.
-	src, err := os.ReadFile("challenge.go")
+	src, err := os.ReadFile("direct/challenge.go")
 	if err != nil {
 		t.Fatal(err)
 	}

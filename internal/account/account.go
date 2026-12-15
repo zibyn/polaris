@@ -1,6 +1,5 @@
 // Package account serves the Account API, where a signed-in User manages
-// their own account from the account center, and the direct auth API's
-// account deletion and 用户资料 for Apps.
+// their own account from the account center.
 package account
 
 import (
@@ -11,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -46,9 +44,6 @@ const (
 	errAdminKeepTwoFactor = "管理员必须启用两步验证或 Passkey,你持有管理员角色,不能关闭"
 	errAdminLastPasskey   = "管理员必须启用两步验证或 Passkey,你持有管理员角色,不能删除最后一把 Passkey"
 )
-
-// DeletePath is the direct auth API's account deletion, for Apps.
-const DeletePath = "/v1/auth/delete"
 
 type Service struct {
 	issuer    string
@@ -102,9 +97,8 @@ type caller struct {
 
 func callerOf(ctx context.Context) caller { return ctx.Value(callerKey{}).(caller) }
 
-// Register adds the Account API, its OpenAPI document, the direct auth
-// API's account deletion and 用户资料, and the account center's /.well-known/
-// discovery files to mux.
+// Register adds the Account API, its OpenAPI document and the account
+// center's /.well-known/ discovery files to mux.
 func (s *Service) Register(mux *http.ServeMux) {
 	s.passkeys.RegisterWellKnown(mux)
 	s.registerChangePassword(mux)
@@ -117,8 +111,6 @@ func (s *Service) Register(mux *http.ServeMux) {
 			Description: "The account center's access token, whose aud is " + identity.AccountAPI},
 	}
 	cfg.Security = []map[string][]string{{"bearer": {}}}
-	mux.HandleFunc("POST "+DeletePath, s.directDelete)
-	s.registerDirectProfile(mux)
 	api := humago.NewWithPrefix(mux, Prefix, cfg)
 	api.UseMiddleware(s.authorize(api))
 
@@ -886,36 +878,6 @@ func (s *Service) deleteAccount(ctx context.Context, _ *struct{}) (*struct{}, er
 // deleteOwn is 注销: the User deletes their own account.
 func (s *Service) deleteOwn(ctx context.Context, sub string) error {
 	return s.ids.Delete(ctx, sub, audit.User(sub))
-}
-
-// directDelete is account deletion for Apps: the App's access token, issued
-// in a Session the User signed in to within recent, deletes them.
-// Errors follow RFC 6750, and RFC 9470 for a sign-in too old.
-func (s *Service) directDelete(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	c, err := s.caller(ctx, "", r.Header.Get("Authorization"))
-	if err == nil && time.Since(c.authTime) > recent {
-		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_user_authentication", error_description="sign in again first", max_age="`+strconv.FormatInt(int64(oidcstore.AccessTokenTTL/time.Second), 10)+`"`)
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	if err == nil {
-		err = s.providers.DeleteUser(ctx, c.sub, s.deleteOwn)
-	}
-	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, oidcstore.ErrToken):
-		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
-		w.WriteHeader(http.StatusUnauthorized)
-	case errors.Is(err, identity.ErrLastOwner):
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusConflict)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_request", "error_description": err.Error()})
-	default:
-		slog.Error("delete account", "err", err)
-		w.WriteHeader(http.StatusInternalServerError)
-	}
 }
 
 // passkeyErr is fail plus 404 for a Passkey that is not the User's.

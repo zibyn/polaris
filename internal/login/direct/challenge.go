@@ -1,7 +1,6 @@
-package login
+package direct
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -13,18 +12,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/login/flow"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 	"github.com/zibyn/polaris/internal/oidcstore"
 	"github.com/zibyn/polaris/internal/provider"
 	"github.com/zibyn/polaris/internal/twofactor"
 )
-
-// ChallengePath is the direct auth API's authorization challenge endpoint
-// (OAuth 2.0 for First-Party Applications, draft -04; ADR 0002).
-const ChallengePath = "/v1/auth/challenge"
 
 // Error codes of the draft beyond RFC 6749's.
 const (
@@ -69,7 +64,7 @@ type challengeState struct {
 	Identifier string `json:"identifier,omitempty"`
 	// Set once the User has passed the first factor but must pass 两步验证
 	// or bind a phone number.
-	Pending *pendingLogin `json:"pending,omitempty"`
+	Pending *flow.Pending `json:"pending,omitempty"`
 	// The challenge of a Passkey sign-in begun in this auth_session, which
 	// the assertion submitted on it must answer (ADR 0014). Spent with the
 	// auth_session: a refused assertion ends it. On the 两步验证 step, the
@@ -80,22 +75,8 @@ type challengeState struct {
 	SecondFactor twofactor.Factor `json:"second_factor,omitempty"`
 }
 
-// challengeError is a draft error response; AuthSession lets the App go on.
-type challengeError struct {
-	status      int
-	Code        string `json:"error"`
-	Description string `json:"error_description,omitempty"`
-	AuthSession string `json:"auth_session,omitempty"`
-	// Next names the step an insufficient_authorization asks for (ADR 0010).
-	Next string `json:"next,omitempty"`
-	// Methods are the ways to take a two_factor step.
-	Methods []string `json:"methods,omitempty"`
-}
-
 // challengeTTL is how long a direct-auth sign-in waits for its next step.
 const challengeTTL = 10 * time.Minute
-
-func (e *challengeError) Error() string { return e.Code + ": " + e.Description }
 
 // answer is what one challenge request yields: the authorization code that
 // ends the sign-in, or, for passkey=begin, assertion options and the
@@ -115,8 +96,9 @@ type answer struct {
 // answers 200 with assertion options and an auth_session, and passkey then
 // submits the assertion (ADR 0014).
 func (s *Service) challenge(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	out, err := s.runChallenge(w, r)
-	var ce *challengeError
+	var ce *apiError
 	switch {
 	case err == nil:
 		if out.options != nil {
@@ -129,13 +111,13 @@ func (s *Service) challenge(w http.ResponseWriter, r *http.Request) {
 	default:
 		var oe goidc.Error
 		if errors.As(err, &oe) {
-			ce = &challengeError{status: oe.StatusCode(), Code: string(oe.Code), Description: oe.Description}
+			ce = &apiError{status: oe.StatusCode(), Code: string(oe.Code), Description: oe.Description}
 			break
 		}
 		slog.Error("authorization challenge", "err", err)
-		ce = &challengeError{status: http.StatusInternalServerError, Code: "server_error"}
+		ce = &apiError{status: http.StatusInternalServerError, Code: "server_error"}
 	}
-	writeJSON(w, ce.status, ce)
+	writeError(w, ce)
 }
 
 func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, error) {
@@ -155,9 +137,9 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 	token := r.PostFormValue("auth_session")
 	var st challengeState
 	if token != "" {
-		row, err := s.q.ChallengeSession(ctx, hash(token))
+		row, err := s.q.ChallengeSession(ctx, flow.Hash(token))
 		if errors.Is(err, pgx.ErrNoRows) {
-			return answer{}, &challengeError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "auth_session is invalid or expired"}
+			return answer{}, &apiError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "auth_session is invalid or expired"}
 		} else if err != nil {
 			return answer{}, err
 		}
@@ -165,7 +147,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 			return answer{}, err
 		}
 		if r.PostFormValue("client_id") != "" && r.PostFormValue("client_id") != row.ClientID {
-			return answer{}, &challengeError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "auth_session belongs to another client"}
+			return answer{}, &apiError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "auth_session belongs to another client"}
 		}
 		// The draft lets the App leave client_id out of later requests.
 		r.Form.Set("client_id", row.ClientID)
@@ -185,21 +167,21 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 	if err != nil {
 		return answer{}, err
 	}
-	m, err := s.methods(ctx, c.ID)
+	m, err := s.flow.Methods(ctx, c.ID)
 	if err != nil {
 		return answer{}, err
 	}
-	if m.none() && st.Pending == nil {
-		return answer{}, &challengeError{status: http.StatusForbidden, Code: errNoLoginMethod, Description: errNoMethod}
+	if m.None() && st.Pending == nil {
+		return answer{}, &apiError{status: http.StatusForbidden, Code: errNoLoginMethod, Description: flow.ErrNoMethod}
 	}
 	// refuse turns down a login method the Application's own set leaves out.
 	// One the instance has off is left to its own switch, with the error the
 	// SDK already knows (docs/sdk-behavior.md).
 	refuse := func(method string) error {
-		if m.admits(method) {
+		if m.Admits(method) {
 			return nil
 		}
-		return &challengeError{status: http.StatusForbidden, Code: errLoginMethodNotAllowed, Description: errMethodNotAllowed.Error()}
+		return &apiError{status: http.StatusForbidden, Code: errLoginMethodNotAllowed, Description: flow.ErrMethodNotAllowed.Error()}
 	}
 
 	// save keeps st in the auth_session.
@@ -211,14 +193,14 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 		if err != nil {
 			return err
 		}
-		return s.q.SaveChallengeSession(ctx, sqlc.SaveChallengeSessionParams{Hash: hash(token), ClientID: c.ID, Data: data, TtlSecs: int32(challengeTTL.Seconds())})
+		return s.q.SaveChallengeSession(ctx, sqlc.SaveChallengeSessionParams{Hash: flow.Hash(token), ClientID: c.ID, Data: data, TtlSecs: int32(challengeTTL.Seconds())})
 	}
 	// next keeps the sign-in going: the App must take another step.
 	next := func(step, description string, methods ...string) (answer, error) {
 		if err := save(); err != nil {
 			return answer{}, err
 		}
-		return answer{}, &challengeError{status: http.StatusForbidden, Code: errInsufficientAuthorization, Description: description, AuthSession: token, Next: step, Methods: methods}
+		return answer{}, &apiError{status: http.StatusForbidden, Code: errInsufficientAuthorization, Description: description, AuthSession: token, Next: step, Methods: methods}
 	}
 	// signedIn ends the sign-in with an authorization code, unless sub must
 	// pass 两步验证, agree to the terms or bind a phone number first, in that
@@ -227,11 +209,11 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 		if err := refuse(method); err != nil {
 			return answer{}, err
 		}
-		what, err := s.nextStep(ctx, sub, amr, false)
+		what, err := s.flow.NextStep(ctx, sub, amr, false)
 		if err != nil {
 			return answer{}, err
 		}
-		if what == stepConsent {
+		if what == flow.StepConsent {
 			// The App sent the current terms_version with this request, so
 			// consent is recorded here rather than asked for as another step;
 			// then whatever is left (a phone number) is asked for.
@@ -240,21 +222,21 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 					return answer{}, err
 				}
 			}
-			if what, err = s.nextStep(ctx, sub, amr, false); err != nil {
+			if what, err = s.flow.NextStep(ctx, sub, amr, false); err != nil {
 				return answer{}, err
 			}
 		}
-		if what == stepSetPassword || what == stepTwoFactor || what == stepPhone {
-			st.Pending, st.Identifier = newPending(sub, authTime, amr, method, what), ""
+		if what == flow.StepSetPassword || what == flow.StepTwoFactor || what == flow.StepPhone {
+			st.Pending, st.Identifier = flow.NewPending(sub, authTime, amr, method, what), ""
 		}
 		switch what {
-		case stepSetPassword:
+		case flow.StepSetPassword:
 			// 待激活 comes before everything else (ADR 0016): the only evidence
 			// so far is that the User knows a password someone else chose, and
 			// letting that carry on through 两步验证, the terms and a phone
 			// number would build the session on it.
 			return next(nextPassword, "set your own password: send password")
-		case stepTwoFactor:
+		case flow.StepTwoFactor:
 			offered, err := s.secondFactor.Offered(ctx, sub, amr)
 			if err != nil {
 				return answer{}, err
@@ -282,26 +264,26 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 				return next(nextTOTP, "两步验证 is on: only a recovery_code completes this sign-in; or sign in another way")
 			}
 			return next(nextTOTP, "两步验证 is on: send totp or recovery_code")
-		case stepPhone:
+		case flow.StepPhone:
 			return next(nextPhone, "a phone number must be bound: send a code to one")
 		}
-		if ok, err := s.mayUse(ctx, c.ID, sub); err != nil {
+		if ok, err := s.flow.MayUse(ctx, c.ID, sub); err != nil {
 			return answer{}, err
 		} else if !ok {
-			return answer{}, &challengeError{status: http.StatusForbidden, Code: errApplicationAccessDenied, Description: errNoRole}
+			return answer{}, &apiError{status: http.StatusForbidden, Code: errApplicationAccessDenied, Description: flow.ErrNoRole}
 		}
 		// Spent before the code exists: one auth_session, one code.
 		if token != "" {
 			// Nothing deleted: a concurrent request spent it first.
-			if n, err := s.q.DeleteChallengeSession(ctx, hash(token)); err != nil {
+			if n, err := s.q.DeleteChallengeSession(ctx, flow.Hash(token)); err != nil {
 				return answer{}, err
 			} else if n == 0 {
-				return answer{}, &challengeError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "the auth_session is spent: start over"}
+				return answer{}, &apiError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "the auth_session is spent: start over"}
 			}
 		}
-		sess, err := s.store.CreateSession(deviceContext(r), nil, c.ID, sub, authTime, amr, method)
+		sess, err := s.store.CreateSession(flow.DeviceContext(r), nil, c.ID, sub, authTime, amr, method)
 		if errors.Is(err, pgx.ErrNoRows) { // disabled since authenticating
-			return answer{}, &challengeError{status: http.StatusBadRequest, Code: string(goidc.ErrorCodeAccessDenied), Description: identity.ErrDisabled.Error()}
+			return answer{}, &apiError{status: http.StatusBadRequest, Code: string(goidc.ErrorCodeAccessDenied), Description: identity.ErrDisabled.Error()}
 		} else if err != nil {
 			return answer{}, err
 		}
@@ -309,7 +291,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 			return answer{}, err
 		}
 		code, err := s.op.IssueAuthCode(ctx, c, sub, st.Params, map[string]any{
-			oidcstore.SessionKey: sess.ID, storeAuthTime: authTime.Unix(), storeAMR: amr,
+			oidcstore.SessionKey: sess.ID, flow.StoreAuthTime: authTime.Unix(), flow.StoreAMR: amr,
 		})
 		return answer{code: code}, err
 	}
@@ -324,12 +306,12 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 		if bad == identity.ErrRegistrationClosed {
 			code = errRegistrationClosed
 		}
-		return answer{}, &challengeError{status: http.StatusBadRequest, Code: code, Description: bad.Error(), AuthSession: token}
+		return answer{}, &apiError{status: http.StatusBadRequest, Code: code, Description: bad.Error(), AuthSession: token}
 	}
 
 	if p := st.Pending; p != nil {
 		switch p.Step {
-		case stepSetPassword:
+		case flow.StepSetPassword:
 			// 强制改密: the one step a 待激活 User may take, and the only one
 			// open. It writes the password down a path of its own rather than
 			// the account center's, which demands a recent reauthentication and
@@ -338,17 +320,20 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 			// an account with — no token of any kind — so the sign-in they are
 			// stuck in is where they do it, with delete=true.
 			if r.PostFormValue("delete") != "" {
-				if err := s.deletePending(ctx, p.Sub); err != nil {
+				if err := s.flow.DeleteUser(ctx, p.Sub); err != nil {
+					if errors.Is(err, identity.ErrLastOwner) {
+						return answer{}, invalid(err.Error())
+					}
 					return answer{}, err
 				}
 				// The auth_session goes with the account it belonged to, as a
 				// refused assertion's does: nothing is left to continue (ADR 0016).
 				if token != "" {
-					if _, err := s.q.DeleteChallengeSession(ctx, hash(token)); err != nil {
+					if _, err := s.q.DeleteChallengeSession(ctx, flow.Hash(token)); err != nil {
 						return answer{}, err
 					}
 				}
-				return answer{}, &challengeError{status: http.StatusBadRequest, Code: string(goidc.ErrorCodeAccessDenied), Description: "账号已注销,请重新登录"}
+				return answer{}, &apiError{status: http.StatusBadRequest, Code: string(goidc.ErrorCodeAccessDenied), Description: "账号已注销,请重新登录"}
 			}
 			if secret := r.PostFormValue("password"); secret == "" {
 				return mistake(identity.Invalid("请先设置自己的密码"))
@@ -357,13 +342,13 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 				// meanwhile. Nothing was written; the App starts over as a new
 				// User rather than reading a message about a state it cannot fix.
 				if errors.Is(err, identity.ErrNotPending) {
-					return answer{}, &challengeError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "the account is not 待激活 any more: start over"}
+					return answer{}, &apiError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "the account is not 待激活 any more: start over"}
 				}
 				return mistake(err)
 			}
-			return signedIn(p.Sub, p.authTime(), p.AMR, p.Method)
+			return signedIn(p.Sub, p.AuthTime(), p.AMR, p.Method)
 
-		case stepTwoFactor: // nothing else before 两步验证
+		case flow.StepTwoFactor: // nothing else before 两步验证
 			// A Passkey of the User's own, as for a sign-in: begin, then the
 			// assertion. A refused one spends the challenge, not the
 			// auth_session, and counts against nothing (ADR 0037).
@@ -394,11 +379,11 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 					}
 					return mistake(err)
 				}
-				return signedIn(p.Sub, p.authTime(), amr, p.Method)
+				return signedIn(p.Sub, p.AuthTime(), amr, p.Method)
 			}
 			// A code by SMS or email goes only when asked (ADR 0038).
 			if f := twofactor.Factor(r.PostFormValue("two_factor")); f != "" {
-				if err := s.secondFactor.SendCode(ctx, p.Sub, p.AMR, f, identity.ClientIP(r), errNotOffered); err != nil {
+				if err := s.secondFactor.SendCode(ctx, p.Sub, p.AMR, f, identity.ClientIP(r), flow.ErrNotOffered); err != nil {
 					return mistake(err)
 				}
 				st.SecondFactor = f
@@ -416,19 +401,19 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 			case f == "":
 				return mistake(identity.Invalid("no code was sent in this auth_session: send two_factor first"))
 			default:
-				amr, err = s.secondFactor.VerifyCode(ctx, attempt, p.Sub, p.AMR, f, code, errNotOffered)
+				amr, err = s.secondFactor.VerifyCode(ctx, attempt, p.Sub, p.AMR, f, code, flow.ErrNotOffered)
 			}
 			switch {
 			case err == nil:
-				return signedIn(p.Sub, p.authTime(), amr, p.Method)
+				return signedIn(p.Sub, p.AuthTime(), amr, p.Method)
 			case errors.Is(err, twofactor.ErrOff): // turned off meanwhile: nothing to enter
-				return signedIn(p.Sub, p.authTime(), p.AMR, p.Method)
+				return signedIn(p.Sub, p.AuthTime(), p.AMR, p.Method)
 			case twofactor.Wrong(err):
-				if p.missed() {
-					if _, err := s.q.DeleteChallengeSession(ctx, hash(token)); err != nil {
+				if p.Missed() {
+					if _, err := s.q.DeleteChallengeSession(ctx, flow.Hash(token)); err != nil {
 						return answer{}, err
 					}
-					return answer{}, &challengeError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "too many wrong codes: sign in again"}
+					return answer{}, &apiError{status: http.StatusBadRequest, Code: errInvalidSession, Description: "too many wrong codes: sign in again"}
 				}
 				if err := save(); err != nil {
 					return answer{}, err
@@ -478,7 +463,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 			// A refused assertion ends the auth_session: the App starts over
 			// rather than turning the same challenge over (ADR 0014).
 			if token != "" {
-				if _, err := s.q.DeleteChallengeSession(ctx, hash(token)); err != nil {
+				if _, err := s.q.DeleteChallengeSession(ctx, flow.Hash(token)); err != nil {
 					return answer{}, err
 				}
 			}
@@ -503,7 +488,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 			if err := s.ids.AddIdentifier(ctx, p.Sub, kind, value); err != nil {
 				return mistake(err)
 			}
-			return signedIn(p.Sub, p.authTime(), p.AMR, p.Method)
+			return signedIn(p.Sub, p.AuthTime(), p.AMR, p.Method)
 		}
 		sub, err := s.ids.SignIn(ctx, kind, value)
 		if err != nil {
@@ -549,11 +534,11 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 			return answer{}, invalid("provider is not one an App can sign in with")
 		case errors.Is(err, provider.ErrLogin):
 			slog.Info("client token login", "provider", r.PostFormValue("provider"), "err", err)
-			return answer{}, &challengeError{status: http.StatusBadRequest, Code: errInvalidGrant, Description: "the Provider turned authorization_code down: sign in with it again"}
+			return answer{}, &apiError{status: http.StatusBadRequest, Code: errInvalidGrant, Description: "the Provider turned authorization_code down: sign in with it again"}
 		case err != nil:
 			return mistake(err)
 		}
-		return signedIn(sub, time.Now(), []string{amrFed}, identity.ProviderMethod(r.PostFormValue("provider")))
+		return signedIn(sub, time.Now(), []string{flow.AMRFed}, identity.ProviderMethod(r.PostFormValue("provider")))
 
 	case r.PostFormValue("username") != "":
 		if st.Pending != nil {
@@ -577,6 +562,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 // terms tells Apps what their consent checkbox links to and which version
 // to send.
 func (s *Service) terms(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	t, err := s.q.Terms(r.Context())
 	if err != nil {
 		slog.Error("terms", "err", err)
@@ -586,20 +572,8 @@ func (s *Service) terms(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"terms_url": t.TermsUrl, "privacy_url": t.PrivacyUrl, "version": t.TermsVersion})
 }
 
-// deletePending deletes the account of a 待激活 User at their own request: the
-// same deletion as 注销, minus the browser Session a 待激活 User cannot have.
-func (s *Service) deletePending(ctx context.Context, sub string) error {
-	err := s.providers.DeleteUser(ctx, sub, func(ctx context.Context, sub string) error {
-		return s.ids.Delete(ctx, sub, audit.User(sub))
-	})
-	if errors.Is(err, identity.ErrLastOwner) {
-		return invalid(identity.ErrLastOwner.Error())
-	}
-	return err
-}
-
 func invalid(description string) error {
-	return &challengeError{status: http.StatusBadRequest, Code: string(goidc.ErrorCodeInvalidRequest), Description: description}
+	return &apiError{status: http.StatusBadRequest, Code: string(goidc.ErrorCodeInvalidRequest), Description: description}
 }
 
 // newAuthSession makes an auth_session value: 256 random bits, as the draft
@@ -608,11 +582,4 @@ func newAuthSession() string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
 }
