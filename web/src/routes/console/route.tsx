@@ -78,13 +78,14 @@ import {
 } from "#/components/ui/sidebar";
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { UserAvatar } from "#/components/user-avatar";
-import { APIError, api, logout, type Me } from "#/lib/console-api";
+import type { ManagementMe } from "#/lib/api-types";
+import { APIError, api, logout } from "#/lib/console-api";
 import { navItems, navSections, needsTwoFactor } from "#/lib/nav";
 import { GlobalSearch } from "./-components/global-search";
 
 export const meQuery = queryOptions({
 	queryKey: ["me"],
-	queryFn: () => api<Me>("/me"),
+	queryFn: () => api<ManagementMe>("/me"),
 	retry: false,
 });
 

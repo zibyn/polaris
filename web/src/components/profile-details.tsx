@@ -22,30 +22,7 @@ import {
 	SelectValue,
 } from "#/components/ui/select";
 import { Textarea } from "#/components/ui/textarea";
-
-export type Address = {
-	formatted?: string;
-	street_address?: string;
-	locality?: string;
-	region?: string;
-	postal_code?: string;
-	country?: string;
-};
-// ProfileClaims is named as the claims are, as the server sends them.
-export type ProfileClaims = {
-	name?: string;
-	given_name?: string;
-	family_name?: string;
-	middle_name?: string;
-	profile?: string;
-	website?: string;
-	gender?: string;
-	birthdate?: string;
-	zoneinfo?: string;
-	locale?: string;
-	address?: Address;
-	updated_at?: number;
-};
+import type { Address, ProfileClaims } from "#/lib/api-types";
 
 type TextKey = Exclude<keyof ProfileClaims, "address" | "updated_at">;
 type AddressKey = keyof Address;

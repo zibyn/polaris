@@ -21,11 +21,8 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "#/components/ui/select";
-import {
-	api,
-	type ChannelPlugin,
-	type ChannelSettings,
-} from "#/lib/console-api";
+import type { ChannelPlugin, ChannelSettings } from "#/lib/api-types";
+import { api } from "#/lib/console-api";
 import { channelSchema, smsLocked, testSchema } from "#/lib/login";
 import { channelsQuery } from "#/lib/queries";
 import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";

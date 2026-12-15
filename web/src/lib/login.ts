@@ -6,7 +6,7 @@ import type {
 	ChannelSettings,
 	Policy,
 	SigningKey,
-} from "./console-api.ts";
+} from "./api-types.ts";
 
 // hasChannel reports whether codes can go out to a phone or an email:
 // 必须绑定手机号 needs SMS, and code login needs its kind's channel.

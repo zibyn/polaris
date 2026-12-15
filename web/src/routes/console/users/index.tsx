@@ -38,7 +38,8 @@ import {
 } from "#/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { UserAvatar } from "#/components/user-avatar";
-import { api, type Role, type RoleInfo, type User } from "#/lib/console-api";
+import type { Role, RoleInfo, User } from "#/lib/api-types";
+import { api } from "#/lib/console-api";
 import { primaryIdentifier, searchSchema } from "#/lib/users";
 import { providersQuery } from "#/routes/console/providers/index";
 import { useCan } from "#/routes/console/route";

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AuditEvent } from "./api-types.ts";
 import {
 	actor,
 	describe,
@@ -10,7 +11,6 @@ import {
 	type Names,
 	type Part,
 } from "./audit.ts";
-import type { AuditEvent } from "./console-api.ts";
 
 // docs/spec/consoles.md「事件名与分组」
 const spec: Record<string, [string, string][]> = {

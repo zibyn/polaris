@@ -1,7 +1,8 @@
 // The overview's 上手清单 (docs/spec/consoles.md「概览」). Pure TypeScript:
 // tested with node --test.
+
+import type { Application, ChannelSettings } from "./api-types.ts";
 import { onlyBuiltin } from "./apps.ts";
-import type { Application, ChannelSettings } from "./console-api.ts";
 
 type Builtin = Pick<Application, "builtin">;
 

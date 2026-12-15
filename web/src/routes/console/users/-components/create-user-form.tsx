@@ -12,7 +12,8 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "#/components/ui/select";
-import { api, type UserDetail } from "#/lib/console-api";
+import type { UserDetail } from "#/lib/api-types";
+import { api } from "#/lib/console-api";
 import { createUserSchema, type WayIn, wayName, waysIn } from "#/lib/users";
 import { FormSheet } from "#/routes/console/-components/form-sheet";
 import { PasswordLoginNotice, usePasswordLoginOff } from "./password-login";

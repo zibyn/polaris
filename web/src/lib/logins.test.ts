@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Login } from "./account-api.ts";
+import type { Login } from "./api-types.ts";
 import { loginLine } from "./logins.ts";
 
 const chrome =

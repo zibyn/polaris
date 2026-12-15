@@ -10,7 +10,7 @@ import {
 	FieldLabel,
 } from "#/components/ui/field";
 import { Switch } from "#/components/ui/switch";
-import type { ChannelSettings, Policy } from "#/lib/console-api";
+import type { ChannelSettings, Policy } from "#/lib/api-types";
 import { hasChannel, planPolicySave } from "#/lib/login";
 import { channelsQuery, settingsKey, useSavePolicy } from "#/lib/queries";
 import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";

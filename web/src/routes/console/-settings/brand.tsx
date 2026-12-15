@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { Policy } from "#/lib/console-api";
+import type { Policy } from "#/lib/api-types";
 import { policyQuery, useSavePolicy } from "#/lib/queries";
 import { BrandSection } from "#/routes/console/-components/brand-section";
 import { usePolicy } from "./policy";

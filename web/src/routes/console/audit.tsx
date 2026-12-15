@@ -52,6 +52,7 @@ import {
 	TableRow,
 } from "#/components/ui/table";
 import { UserAvatar } from "#/components/user-avatar";
+import type { AuditEvent, User } from "#/lib/api-types";
 import {
 	actor,
 	describe,
@@ -62,7 +63,7 @@ import {
 	findUser,
 	type Part,
 } from "#/lib/audit";
-import { type AuditEvent, api, type User } from "#/lib/console-api";
+import { api } from "#/lib/console-api";
 import { applicationsQuery } from "#/lib/queries";
 import { primaryIdentifier } from "#/lib/users";
 import { apisQuery } from "#/routes/console/apis/index";

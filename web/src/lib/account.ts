@@ -1,7 +1,7 @@
 // Account center form rules, copies of the Account API's simple ones
 // (internal/identity). Pure TypeScript: tested with node --test.
 import { z } from "zod";
-import type { FactorFacts, TwoFactorFacts } from "./account-api.ts";
+import type { FactorFacts, TwoFactorFacts } from "./api-types.ts";
 
 const phone = z
 	.string()

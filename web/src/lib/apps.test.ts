@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Application } from "./api-types.ts";
 import {
 	accountAPI,
 	androidApps,
@@ -17,7 +18,6 @@ import {
 	settingsOf,
 	webhookSchema,
 } from "./apps.ts";
-import type { Application } from "./console-api.ts";
 import { managementAPI } from "./users.ts";
 
 const consoleApp = { builtin: true };

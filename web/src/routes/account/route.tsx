@@ -1,11 +1,12 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { FullPage, RouteError, RoutePending } from "#/components/route-states";
-import { api, type Me } from "#/lib/account-api";
+import { api } from "#/lib/account-api";
+import type { AccountMe } from "#/lib/api-types";
 
 export const meQuery = queryOptions({
 	queryKey: ["account", "me"],
-	queryFn: () => api<Me>("/me"),
+	queryFn: () => api<AccountMe>("/me"),
 	retry: false,
 });
 

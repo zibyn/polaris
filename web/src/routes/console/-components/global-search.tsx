@@ -12,7 +12,8 @@ import {
 	CommandItem,
 	CommandList,
 } from "#/components/ui/command";
-import { api, type User as UserT } from "#/lib/console-api";
+import type { User as UserT } from "#/lib/api-types";
+import { api } from "#/lib/console-api";
 import { navItems } from "#/lib/nav";
 import { applicationsQuery } from "#/lib/queries";
 import { primaryIdentifier } from "#/lib/users";

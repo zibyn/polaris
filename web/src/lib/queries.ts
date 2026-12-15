@@ -7,15 +7,15 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { saved } from "#/components/form";
+import type {
+	Application,
+	ApplicationSettings,
+	ChannelPlugin,
+	ChannelSettings,
+	Policy,
+} from "#/lib/api-types";
 import { replaceApplication, settingsOf } from "#/lib/apps";
-import {
-	type Application,
-	type ApplicationSettings,
-	api,
-	type ChannelPlugin,
-	type ChannelSettings,
-	type Policy,
-} from "#/lib/console-api";
+import { api } from "#/lib/console-api";
 
 type Applications = { applications: Application[] };
 

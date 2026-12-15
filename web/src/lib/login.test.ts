@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Policy } from "./console-api.ts";
+import type { Policy } from "./api-types.ts";
 import {
 	channelSchema,
 	disableImpact,

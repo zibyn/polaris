@@ -20,7 +20,8 @@ import {
 	EmptyHeader,
 	EmptyTitle,
 } from "#/components/ui/empty";
-import { api, type ProviderInfo, type ProviderType } from "#/lib/console-api";
+import type { ProviderInfo, ProviderType } from "#/lib/api-types";
+import { api } from "#/lib/console-api";
 import { disableImpact } from "#/lib/login";
 import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";
 import { type Header, useCan } from "#/routes/console/route";

@@ -2,7 +2,7 @@ import { revalidateLogic, useForm } from "@tanstack/react-form";
 import { useState } from "react";
 import { FormField } from "#/components/form";
 import { Input } from "#/components/ui/input";
-import type { Policy } from "#/lib/console-api";
+import type { Policy } from "#/lib/api-types";
 import { planPolicySave, termsSchema } from "#/lib/login";
 import { useSavePolicy } from "#/lib/queries";
 import { ConfirmDialog } from "#/routes/console/-components/confirm-dialog";

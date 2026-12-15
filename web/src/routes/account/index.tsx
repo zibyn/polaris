@@ -65,18 +65,15 @@ import {
 	totpSchema,
 	twoFactorActions,
 } from "#/lib/account";
-import {
-	type AccountBrand,
-	APIError,
-	api,
-	forget,
-	type Login,
-	logout,
-	type Me,
-	type Profile,
-	type Session,
-	type TOTPSetup,
-} from "#/lib/account-api";
+import { APIError, api, forget, logout } from "#/lib/account-api";
+import type {
+	AccountBrand,
+	AccountMe,
+	AccountSession,
+	Login,
+	Profile,
+	TOTPSetup,
+} from "#/lib/api-types";
 import { deviceLabel } from "#/lib/device";
 import { loginLine } from "#/lib/logins";
 import {
@@ -108,7 +105,7 @@ export const Route = createFileRoute("/account/")({
 
 const sessionsQuery = queryOptions({
 	queryKey: ["account", "sessions"],
-	queryFn: () => api<{ sessions: Session[] }>("/sessions"),
+	queryFn: () => api<{ sessions: AccountSession[] }>("/sessions"),
 });
 
 const loginsQuery = queryOptions({
@@ -358,7 +355,7 @@ function Toc() {
 // SecuritySummary counts what keeps the account safe: a phone number or
 // email to get back in by, 两步验证, and a Passkey while the instance
 // offers them. It points at the first one missing.
-function SecuritySummary({ me }: { me: Me }) {
+function SecuritySummary({ me }: { me: AccountMe }) {
 	const passkeys = useSuspenseQuery(passkeysQuery).data.passkeys;
 	const checks = [
 		{
@@ -427,7 +424,7 @@ function saveFile(name: string, blob: Blob) {
 
 // ProfileSection is the 用户资料 every Application shows: the nickname, the
 // avatar and the details. None is a sensitive action.
-function ProfileSection({ me }: { me: Me }) {
+function ProfileSection({ me }: { me: AccountMe }) {
 	const queryClient = useQueryClient();
 	const [editing, setEditing] = useState(false);
 	const [editingDetails, setEditingDetails] = useState(false);
@@ -595,7 +592,7 @@ function EditNickname({
 	);
 }
 
-function LoginMethods({ me, guard }: { me: Me; guard: Guard }) {
+function LoginMethods({ me, guard }: { me: AccountMe; guard: Guard }) {
 	const queryClient = useQueryClient();
 	const [editing, setEditing] = useState<"phone" | "email" | null>(null);
 	const unbind = useMutation({
@@ -811,7 +808,7 @@ function BindIdentifier({
 	);
 }
 
-function Security({ me, guard }: { me: Me; guard: Guard }) {
+function Security({ me, guard }: { me: AccountMe; guard: Guard }) {
 	const queryClient = useQueryClient();
 	const [editing, setEditing] = useState(false);
 	const remove = useMutation({
@@ -864,7 +861,7 @@ function Security({ me, guard }: { me: Me; guard: Guard }) {
 
 // Passkeys lists the User's Passkeys and adds one through the browser's
 // system dialog; renaming is anyone's business, deleting a guarded one.
-function Passkeys({ me, guard }: { me: Me; guard: Guard }) {
+function Passkeys({ me, guard }: { me: AccountMe; guard: Guard }) {
 	const queryClient = useQueryClient();
 	const { passkeys } = useSuspenseQuery(passkeysQuery).data;
 	const [renaming, setRenaming] = useState<Passkey | null>(null);
@@ -1033,7 +1030,7 @@ function RenamePasskey({
 
 // TwoFactor turns 两步验证 on (with a Passkey or a TOTP) and off, adds or
 // removes the TOTP, and replaces the recovery codes.
-function TwoFactor({ me, guard }: { me: Me; guard: Guard }) {
+function TwoFactor({ me, guard }: { me: AccountMe; guard: Guard }) {
 	const queryClient = useQueryClient();
 	const [codes, setCodes] = useState<string[] | null>(null);
 	const [disabling, setDisabling] = useState(false);
@@ -1200,7 +1197,7 @@ function CodeFactor({
 }: {
 	kind: "phone" | "email";
 	value: string;
-	me: Me;
+	me: AccountMe;
 	guard: Guard;
 }) {
 	const queryClient = useQueryClient();
@@ -1705,7 +1702,7 @@ function Reauth({
 	onClose,
 	onDone,
 }: {
-	me: Me;
+	me: AccountMe;
 	open: boolean;
 	onClose: () => void;
 	onDone: () => void;
