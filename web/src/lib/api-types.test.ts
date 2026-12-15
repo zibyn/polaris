@@ -20,20 +20,34 @@ const login = JSON.parse(
 	),
 );
 
+// programFor parses each source file once for all its contract tests.
+const programs = new Map<
+	string,
+	{ program: ts.Program; checker: ts.TypeChecker }
+>();
+const programFor = (file: string) => {
+	const path = `${web}${file}`;
+	let loaded = programs.get(path);
+	if (!loaded) {
+		const program = ts.createProgram([path], {
+			target: ts.ScriptTarget.ES2022,
+			module: ts.ModuleKind.ESNext,
+			moduleResolution: ts.ModuleResolutionKind.Bundler,
+			allowImportingTsExtensions: true,
+			noEmit: true,
+			skipLibCheck: true,
+		});
+		loaded = { program, checker: program.getTypeChecker() };
+		programs.set(path, loaded);
+	}
+	return loaded;
+};
+
 // declaredFields reads the property names of a type from its TypeScript
 // source, so a contract test checks the declaration itself, not a copy.
 const declaredFields = (file: string, name: string) => {
-	const path = `${web}${file}`;
-	const program = ts.createProgram([path], {
-		target: ts.ScriptTarget.ES2022,
-		module: ts.ModuleKind.ESNext,
-		moduleResolution: ts.ModuleResolutionKind.Bundler,
-		allowImportingTsExtensions: true,
-		noEmit: true,
-		skipLibCheck: true,
-	});
-	const checker = program.getTypeChecker();
-	const source = program.getSourceFile(path);
+	const { program, checker } = programFor(file);
+	const source = program.getSourceFile(`${web}${file}`);
 	if (!source) throw new Error(`no source file ${file}`);
 	const symbol = checker.getSymbolAtLocation(source);
 	if (!symbol) throw new Error(`no module ${file}`);

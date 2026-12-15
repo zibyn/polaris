@@ -1,10 +1,11 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ConfirmDialog } from "#/components/confirm-dialog";
 import { failed } from "#/components/form";
 import { PropRow } from "#/components/item-list";
 import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
 import { api } from "#/lib/console-api";
+import { invalidateApplications } from "#/lib/queries";
 import type { TabProps } from "./tabs";
 
 export function ClientSecret({
@@ -12,11 +13,13 @@ export function ClientSecret({
 	editable,
 	issued,
 }: TabProps & { issued?: string }) {
+	const client = useQueryClient();
 	const rotate = useMutation({
 		mutationFn: () =>
 			api<{ secret: string }>(`/applications/${app.clientId}/secret`, {
 				method: "POST",
 			}),
+		onSuccess: () => invalidateApplications(client),
 		onError: failed("重新生成 client secret 失败"),
 	});
 	const shown = rotate.data?.secret ?? issued;

@@ -7,7 +7,6 @@ import {
 	useMutation,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { saved } from "#/components/form";
 import type {
 	APIDef,
 	Application,
@@ -28,8 +27,9 @@ import type {
 	User,
 	UserDetail,
 } from "#/lib/api-types";
-import { replaceApplication, settingsOf } from "#/lib/apps";
-import { api } from "#/lib/console-api";
+import { replaceApplication, settingsOf } from "#/lib/apps.ts";
+import { api } from "#/lib/console-api.ts";
+import { saved } from "#/lib/notify.ts";
 import type { Passkey } from "#/lib/passkey";
 
 type Applications = { applications: Application[] };

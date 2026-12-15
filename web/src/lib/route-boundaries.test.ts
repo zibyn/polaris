@@ -3,9 +3,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-const routesRoot = path.resolve(
-	new URL("../routes/", import.meta.url).pathname,
-);
+const srcRoot = path.resolve(new URL("../", import.meta.url).pathname);
+const routesRoot = path.join(srcRoot, "routes");
 
 const filesUnder = (dir: string): string[] =>
 	readdirSync(dir).flatMap((name) => {
@@ -94,11 +93,16 @@ test("route pages export only their Route (the console layout keeps its context 
 	assert.deepEqual(bad, []);
 });
 
-test("route pages define no query options or cache invalidation", () => {
+test("only the shared query modules define query options or cache invalidation", () => {
+	const exempt = new Set([
+		path.join("lib", "queries.ts"),
+		path.join("lib", "account-queries.ts"),
+	]);
 	const bad: string[] = [];
-	for (const file of filesUnder(routesRoot)) {
-		const rel = path.relative(routesRoot, file);
-		if (!isRoutePage(rel)) continue;
+	for (const file of filesUnder(srcRoot)) {
+		const rel = path.relative(srcRoot, file);
+		if (rel.endsWith(".test.ts") || rel.endsWith(".test.tsx")) continue;
+		if (exempt.has(rel)) continue;
 		const source = readFileSync(file, "utf8");
 		for (const pattern of [
 			/\bqueryOptions\s*\(/,

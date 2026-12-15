@@ -73,8 +73,7 @@ export function FormError({ error }: { error: Error | null }) {
 	);
 }
 
-// saved is the toast for a save that went through.
-export const saved = () => toast.success("已保存");
+export { saved } from "#/lib/notify.ts";
 
 // failed makes a mutation's onError for an action outside a form: the
 // toast names what failed and stays until closed.

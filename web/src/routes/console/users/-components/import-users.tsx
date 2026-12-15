@@ -14,6 +14,7 @@ import {
 	TableRow,
 } from "#/components/ui/table";
 import { api } from "#/lib/console-api";
+import { saveFile } from "#/lib/download";
 import { type ImportRow, readImport, toCSV } from "#/lib/import";
 import { invalidateUsers } from "#/lib/queries";
 
@@ -50,26 +51,29 @@ export function ImportUsersSheet({
 	const run = async () => {
 		stop.current = false;
 		setState("running");
-		for (const row of rows) {
-			if (stop.current) return;
-			try {
-				await api("/users", {
-					method: "POST",
-					body: {
-						identifier: row.identifier,
-						...(row.passwordHash && { password_hash: row.passwordHash }),
-					},
-				});
-			} catch (e) {
-				setFailures((f) => [
-					...f,
-					{ row, message: e instanceof Error ? e.message : String(e) },
-				]);
+		try {
+			for (const row of rows) {
+				if (stop.current) return;
+				try {
+					await api("/users", {
+						method: "POST",
+						body: {
+							identifier: row.identifier,
+							...(row.passwordHash && { password_hash: row.passwordHash }),
+						},
+					});
+				} catch (e) {
+					setFailures((f) => [
+						...f,
+						{ row, message: e instanceof Error ? e.message : String(e) },
+					]);
+				}
+				setDone((d) => d + 1);
 			}
-			setDone((d) => d + 1);
+			setState("finished");
+		} finally {
+			invalidateUsers(client);
 		}
-		setState("finished");
-		invalidateUsers(client);
 	};
 
 	const download = () => {
@@ -77,11 +81,7 @@ export function ImportUsersSheet({
 			["identifier", "password_hash", "error"],
 			...failures.map((f) => [f.row.identifier, f.row.passwordHash, f.message]),
 		]);
-		const a = document.createElement("a");
-		a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-		a.download = "导入失败的用户.csv";
-		a.click();
-		URL.revokeObjectURL(a.href);
+		saveFile("导入失败的用户.csv", new Blob([csv], { type: "text/csv" }));
 	};
 
 	return (

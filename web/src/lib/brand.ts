@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { name as nameField } from "./validation.ts";
 
 // contrastOnWhite is WCAG 2's contrast ratio of #rrggbb against white: how
 // white text reads on it, and it on a white page.
@@ -19,7 +20,7 @@ export function contrastOnWhite(hex: string): number {
 // most 64 characters, and a primary colour as #rrggbb that white text reads
 // on at 4.5:1 (WCAG AA). Both may be empty.
 export const brandSchema = z.object({
-	name: z.string().trim().max(64, "品牌名不能超过 64 个字符。"),
+	name: nameField({ allowEmpty: true, tooLong: "品牌名不能超过 64 个字符。" }),
 	color: z
 		.string()
 		.trim()

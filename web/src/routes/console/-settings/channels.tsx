@@ -389,12 +389,14 @@ function TestForm({
 	kind: "phone" | "email";
 	placeholder: string;
 }) {
+	const client = useQueryClient();
 	const test = useMutation({
 		mutationFn: (to: string) =>
 			api<{ code: string }>(`/channels/${kind}/test`, {
 				method: "POST",
 				body: { to },
 			}),
+		onSuccess: () => invalidateChannels(client),
 	});
 	const form = useForm({
 		defaultValues: { to: "" },
