@@ -54,7 +54,7 @@ function fuzzyFilter<TData extends RowData>(
 	return rankItem(row.getValue(columnId), value).passed;
 }
 
-export type DataTableColumn<TData extends RowData> = ColumnDef<
+type DataTableColumn<TData extends RowData> = ColumnDef<
 	typeof features,
 	TData,
 	// biome-ignore lint/suspicious/noExplicitAny: column values differ per table

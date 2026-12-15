@@ -81,9 +81,8 @@ function useNames() {
 	};
 }
 
-// EventTable is the audit log as 时间 / 操作人 / 事件描述, shared by the
-// audit page and the overview. empty is what a row says when there are
-// no events.
+// EventTable is the audit page's log as 时间 / 操作人 / 事件描述. empty is
+// what a row says when there are no events.
 export function EventTable({
 	events,
 	empty,

@@ -58,7 +58,7 @@ const genderName: Record<string, string> = {
 	other: "其他",
 };
 
-export const addressText = (a?: Address) =>
+const addressText = (a?: Address) =>
 	a?.formatted ||
 	[a?.country, a?.region, a?.locality, a?.street_address, a?.postal_code]
 		.filter(Boolean)
