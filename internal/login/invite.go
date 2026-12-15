@@ -64,7 +64,7 @@ func (s *Service) acceptInvite(w http.ResponseWriter, r *http.Request) {
 	// and 同意协议 come first, as they do for every other first factor. With
 	// anything left, the account center's own sign-in runs it — the password
 	// they just set is what they use.
-	amr := []string{twofactor.FactorEmail.AMR()}
+	amr := twofactor.AMRFirstCode("email")
 	what, err := s.flow.NextStep(r.Context(), sub, amr, false)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)

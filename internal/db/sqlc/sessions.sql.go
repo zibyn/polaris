@@ -188,7 +188,7 @@ const renewSession = `-- name: RenewSession :one
 UPDATE sessions SET id_hash = $1, auth_time = $2, last_seen_at = $3::timestamptz,
     lapses_at = $4::timestamptz, amr = $5, login_method = $6::text,
     ip = $7, user_agent = $8
-WHERE sessions.id = $9 AND sessions.user_id = $10
+WHERE sessions.id = $9 AND sessions.id_hash = $10 AND sessions.user_id = $11 AND sessions.ended_at IS NULL
 RETURNING id, EXTRACT(EPOCH FROM idle_timeout)::integer AS idle_secs
 `
 
@@ -202,6 +202,7 @@ type RenewSessionParams struct {
 	Ip          pgtype.Text
 	UserAgent   pgtype.Text
 	ID          string
+	OldHash     []byte
 	UserID      string
 }
 
@@ -210,7 +211,8 @@ type RenewSessionRow struct {
 	IdleSecs int32
 }
 
-// The same User signed in again: new cookie, new auth_time, same Session.
+// The same User signed in again: new cookie, new auth_time, same Session;
+// no row unless the old cookie still names the unended Session.
 func (q *Queries) RenewSession(ctx context.Context, arg RenewSessionParams) (RenewSessionRow, error) {
 	row := q.db.QueryRow(ctx, renewSession,
 		arg.NewHash,
@@ -222,6 +224,7 @@ func (q *Queries) RenewSession(ctx context.Context, arg RenewSessionParams) (Ren
 		arg.Ip,
 		arg.UserAgent,
 		arg.ID,
+		arg.OldHash,
 		arg.UserID,
 	)
 	var i RenewSessionRow
@@ -230,7 +233,7 @@ func (q *Queries) RenewSession(ctx context.Context, arg RenewSessionParams) (Ren
 }
 
 const sessionLapses = `-- name: SessionLapses :many
-SELECT s.ended_at, s.lapses_at, now()::timestamptz AS now FROM sessions s
+SELECT s.ended_at, s.lapses_at, now()::timestamptz AS now FROM sessions s WHERE s.ended_at IS NULL
 `
 
 type SessionLapsesRow struct {
@@ -345,7 +348,7 @@ SELECT s.id, s.user_id, (s.id_hash IS NULL)::boolean AS app, s.auth_time, s.last
        EXTRACT(EPOCH FROM s.max_lifetime)::integer AS max_secs,
        s.ended_at, s.lapses_at, now()::timestamptz AS now
 FROM sessions s
-WHERE s.user_id = $1
+WHERE s.user_id = $1 AND s.ended_at IS NULL
 ORDER BY s.id
 `
 
@@ -426,7 +429,7 @@ func (q *Queries) SessionTimeouts(ctx context.Context, arg SessionTimeoutsParams
 const touchSession = `-- name: TouchSession :one
 UPDATE sessions SET last_seen_at = $1::timestamptz, lapses_at = $2::timestamptz,
     ip = $3, user_agent = $4
-WHERE sessions.id = $5
+WHERE sessions.id = $5 AND sessions.id_hash = $6 AND sessions.ended_at IS NULL
 RETURNING id, user_id, auth_time, amr, COALESCE(login_method, '')::text AS login_method, EXTRACT(EPOCH FROM idle_timeout)::integer AS idle_secs
 `
 
@@ -436,6 +439,7 @@ type TouchSessionParams struct {
 	Ip        pgtype.Text
 	UserAgent pgtype.Text
 	ID        string
+	IDHash    []byte
 }
 
 type TouchSessionRow struct {
@@ -448,7 +452,8 @@ type TouchSessionRow struct {
 }
 
 // The caller computed lapses_at from the state it read and passes the same
-// database now; the Session is no row once ended or lapsed.
+// database now; the Session is no row once ended, or no longer under the
+// cookie hash it read.
 func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) (TouchSessionRow, error) {
 	row := q.db.QueryRow(ctx, touchSession,
 		arg.Now,
@@ -456,6 +461,7 @@ func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) (Tou
 		arg.Ip,
 		arg.UserAgent,
 		arg.ID,
+		arg.IDHash,
 	)
 	var i TouchSessionRow
 	err := row.Scan(

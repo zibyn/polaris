@@ -39,6 +39,12 @@ func (e *env) usePrivateKeyJWT(client, kid string, pub crypto.PublicKey) {
 // assertion is a client assertion (RFC 7523) for the token endpoint.
 func (e *env) assertion(client, kid string, alg jose.SignatureAlgorithm, key any) string {
 	e.t.Helper()
+	return e.assertionFor(client, kid, alg, key, time.Minute)
+}
+
+// assertionFor is a client assertion whose exp is lifetime from now.
+func (e *env) assertionFor(client, kid string, alg jose.SignatureAlgorithm, key any, lifetime time.Duration) string {
+	e.t.Helper()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key},
 		(&jose.SignerOptions{}).WithHeader(jose.HeaderKey("kid"), kid))
 	if err != nil {
@@ -47,7 +53,7 @@ func (e *env) assertion(client, kid string, alg jose.SignatureAlgorithm, key any
 	now := time.Now()
 	s, err := jwt.Signed(signer).Claims(jwt.Claims{
 		Issuer: client, Subject: client, Audience: jwt.Audience{e.issuer + "/token"},
-		ID: rand.Text(), IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(time.Minute)),
+		ID: rand.Text(), IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(lifetime)),
 	}).Serialize()
 	if err != nil {
 		e.t.Fatal(err)
@@ -171,4 +177,34 @@ func TestDiscoveryAdvertisesPrivateKeyJWT(t *testing.T) {
 		!slices.Equal(meta.Algs, []string{"RS256", "ES256"}) {
 		t.Errorf("discovery: %s", body)
 	}
+}
+
+// The longest client assertion accepted fits in JTI retention: it is the
+// access token lifetime, so a jti cleaned up after AccessTokenTTL + skew
+// cannot come back in an assertion still accepted.
+func TestClientAssertionLifetimeFollowsAccessTokenTTL(t *testing.T) {
+	e := start(t)
+	const trackAPI = "https://track.example"
+	if _, err := e.pool.Exec(context.Background(), `INSERT INTO apis (identifier, name, builtin) VALUES ($1, 'Track', false)`, trackAPI); err != nil {
+		t.Fatal(err)
+	}
+	if err := oidcstore.CreateApplication(context.Background(), e.pool, oidcstore.Application{
+		ClientID: "batch", Name: "对账任务", Type: "m2m", Secret: "m2m-secret", DefaultAPI: trackAPI,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.usePrivateKeyJWT("batch", "k1", key.Public())
+	cc := func() url.Values { return url.Values{"grant_type": {"client_credentials"}, "client_id": {"batch"}} }
+
+	within := oidcstore.AccessTokenTTL - 30*time.Second
+	if resp, body := e.do("POST", "/token", withAssertion(cc(), e.assertionFor("batch", "k1", jose.RS256, key, within))); resp.StatusCode != 200 {
+		t.Fatalf("assertion within AccessTokenTTL: %d %s", resp.StatusCode, body)
+	}
+	beyond := oidcstore.AccessTokenTTL + 30*time.Second
+	resp, body := e.do("POST", "/token", withAssertion(cc(), e.assertionFor("batch", "k1", jose.RS256, key, beyond)))
+	wantInvalidClient(t, "assertion beyond AccessTokenTTL", resp, body)
 }

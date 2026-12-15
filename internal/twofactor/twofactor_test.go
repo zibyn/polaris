@@ -41,13 +41,14 @@ func code(t *testing.T, secret string, at time.Time) string {
 // unknown kind has no method, factor or amr anywhere.
 func TestCodeKindMapping(t *testing.T) {
 	for _, c := range []struct {
-		kind   string
-		method string
-		factor twofactor.Factor
-		amr    string
+		kind    string
+		method  string
+		factor  twofactor.Factor
+		channel string
+		amr     string
 	}{
-		{"phone", identity.MethodSMS, twofactor.FactorSMS, "sms"},
-		{"email", identity.MethodEmail, twofactor.FactorEmail, "otp"},
+		{"phone", identity.MethodSMS, twofactor.FactorSMS, "sms", "sms"},
+		{"email", identity.MethodEmail, twofactor.FactorEmail, "email", "otp"},
 	} {
 		if got := identity.CodeMethod(c.kind); got != c.method {
 			t.Errorf("CodeMethod(%q) = %q, want %q", c.kind, got, c.method)
@@ -60,6 +61,9 @@ func TestCodeKindMapping(t *testing.T) {
 		}
 		if got := c.factor.AMR(); got != c.amr {
 			t.Errorf("%s.AMR() = %q, want %q", c.factor, got, c.amr)
+		}
+		if got, ok := identity.CodeKindOf(c.kind); !ok || got.Channel != c.channel {
+			t.Errorf("CodeKindOf(%q).Channel = %q (ok=%v), want %q", c.kind, got.Channel, ok, c.channel)
 		}
 		if got := twofactor.AMRFirstCode(c.kind); !slices.Equal(got, []string{c.amr}) {
 			t.Errorf("AMRFirstCode(%q) = %v, want [%s]", c.kind, got, c.amr)

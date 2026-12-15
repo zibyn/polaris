@@ -57,6 +57,9 @@ type Config struct {
 	AuthnMethods         []goidc.AuthnMethod
 	PrivateKeyJWTSigAlgs []goidc.SignatureAlgorithm
 	AuthPolicies         []goidc.AuthnPolicy
+	// JWTLifetimeSecs is the longest client assertion lifetime accepted,
+	// and the longest JWT lifetime JTI retention covers; default 600.
+	JWTLifetimeSecs int
 
 	PKCEChallengeMethods           []goidc.CodeChallengeMethod
 	PKCERequired                   bool
@@ -151,6 +154,9 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.PKCERequired && len(cfg.PKCEChallengeMethods) == 0 {
 		return nil, errors.New("at least one code challenge method is required for PKCE")
 	}
+	if cfg.UserInfoSignatureAlgs != nil && len(cfg.UserInfoSignatureAlgs) == 0 {
+		return nil, errors.New("userinfo signature algorithms cannot be empty")
+	}
 
 	grantTypes := []goidc.GrantType{goidc.GrantAuthorizationCode, goidc.GrantRefreshToken}
 	if cfg.ClientCredentialsGrant {
@@ -186,6 +192,7 @@ func New(cfg Config) (*Provider, error) {
 			AuthnMethods:                    authnMethods,
 			AuthnMethodPrivateKeyJWTSigAlgs: cfg.PrivateKeyJWTSigAlgs,
 			AuthPolicies:                    cfg.AuthPolicies,
+			JWTLifetimeSecs:                 cfg.JWTLifetimeSecs,
 			PKCEChallengeMethods:            cfg.PKCEChallengeMethods,
 			GrantTypes:                      grantTypes,
 			ResponseTypes:                   []goidc.ResponseType{goidc.ResponseTypeCode},
@@ -212,7 +219,7 @@ func New(cfg Config) (*Provider, error) {
 		},
 	}
 
-	if op.config.UserInfoSigAlgs != nil {
+	if len(op.config.UserInfoSigAlgs) > 0 {
 		op.config.UserInfoDefaultSigAlg = op.config.UserInfoSigAlgs[0]
 	}
 	if len(op.config.PKCEChallengeMethods) > 0 {

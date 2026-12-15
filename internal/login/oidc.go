@@ -40,8 +40,12 @@ func (s *Service) configureOIDC(issuer string, d Deps) error {
 			goidc.ClaimName, goidc.ClaimGivenName, goidc.ClaimFamilyName, goidc.ClaimMiddleName, goidc.ClaimNickname,
 			goidc.ClaimPreferredUsername, goidc.ClaimProfile, goidc.ClaimPicture, goidc.ClaimWebsite, goidc.ClaimGender,
 			goidc.ClaimBirthdate, goidc.ClaimZoneInfo, goidc.ClaimLocale, goidc.ClaimUpdatedAt, goidc.ClaimAddress},
-		AuthnMethods:                   []goidc.AuthnMethod{goidc.AuthnMethodNone, goidc.AuthnMethodSecretBasic, goidc.AuthnMethodSecretPost, goidc.AuthnMethodPrivateKeyJWT},
-		PrivateKeyJWTSigAlgs:           []goidc.SignatureAlgorithm{goidc.SigAlgRS256, goidc.SigAlgES256},
+		AuthnMethods:         []goidc.AuthnMethod{goidc.AuthnMethodNone, goidc.AuthnMethodSecretBasic, goidc.AuthnMethodSecretPost, goidc.AuthnMethodPrivateKeyJWT},
+		PrivateKeyJWTSigAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgRS256, goidc.SigAlgES256},
+		// A jti is kept no longer than AccessTokenTTL + skew; accepting a
+		// client assertion longer than that would let a cleaned-up jti be
+		// replayed.
+		JWTLifetimeSecs:                int(oidcstore.AccessTokenTTL / time.Second),
 		ClientSecretVerifier:           oidcstore.VerifyClientSecret,
 		JTIConsumer:                    store.ConsumeJTI,
 		PKCEChallengeMethods:           []goidc.CodeChallengeMethod{goidc.CodeChallengeMethodSHA256},

@@ -139,6 +139,18 @@ func TestNew(t *testing.T) {
 			t.Errorf("Scopes = %v", op.config.Scopes)
 		}
 	})
+
+	t.Run("configured JWT lifetime", func(t *testing.T) {
+		cfg := baseConfig()
+		cfg.JWTLifetimeSecs = 300
+		op, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if op.config.JWTLifetimeSecs != 300 {
+			t.Errorf("JWTLifetimeSecs = %d, want 300", op.config.JWTLifetimeSecs)
+		}
+	})
 }
 
 func TestDefaultHTTPClientFuncDoesNotFollowRedirects(t *testing.T) {
@@ -232,6 +244,13 @@ func TestNew_ValidationErrors(t *testing.T) {
 				c.PKCERequired = true
 			},
 			wantErr: "at least one code challenge method is required for PKCE",
+		},
+		{
+			name: "empty userinfo signature algorithms",
+			mutate: func(c *Config) {
+				c.UserInfoSignatureAlgs = []goidc.SignatureAlgorithm{}
+			},
+			wantErr: "userinfo signature algorithms cannot be empty",
 		},
 	}
 
