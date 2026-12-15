@@ -216,6 +216,7 @@ func TestApplicationHomeURL(t *testing.T) {
 		"http://[::1]/":           204,
 		"http://web.example/":     422,
 		"https://web.example/#x":  422,
+		"https://web.example/#":   422,
 		"javascript:alert(1)":     422,
 		"/relative":               422,
 		"https://":                422,
@@ -663,6 +664,7 @@ func TestApplicationURLBoundaries(t *testing.T) {
 	}{
 		"redirect custom scheme": {func(s map[string]any) { s["redirectUris"] = []string{"com.example.app:/cb"} }, 204},
 		"redirect fragment":      {func(s map[string]any) { s["redirectUris"] = []string{"https://web.example/cb#x"} }, 422},
+		"redirect trailing hash": {func(s map[string]any) { s["redirectUris"] = []string{"https://web.example/cb#"} }, 422},
 		"redirect relative":      {func(s map[string]any) { s["redirectUris"] = []string{"/cb"} }, 422},
 		"redirect at 2048":       {func(s map[string]any) { s["redirectUris"] = []string{long} }, 204},
 		"redirect over 2048":     {func(s map[string]any) { s["redirectUris"] = []string{long + "a"} }, 422},
@@ -673,6 +675,7 @@ func TestApplicationURLBoundaries(t *testing.T) {
 		"webhook ftp":            {func(s map[string]any) { s["webhookUrl"], s["webhookSecret"] = "ftp://web.example/h", "x" }, 422},
 		"backchannel http":       {func(s map[string]any) { s["backchannelLogoutUri"] = "http://web.example/l" }, 204},
 		"backchannel fragment":   {func(s map[string]any) { s["backchannelLogoutUri"] = "https://web.example/l#x" }, 422},
+		"backchannel trailing #": {func(s map[string]any) { s["backchannelLogoutUri"] = "https://web.example/l#" }, 422},
 		"backchannel no host":    {func(s map[string]any) { s["backchannelLogoutUri"] = "https:///l" }, 422},
 	} {
 		if code := put(tc.edit); code != tc.want {

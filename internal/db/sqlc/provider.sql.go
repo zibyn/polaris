@@ -173,15 +173,16 @@ func (q *Queries) ExternalIdentitySubject(ctx context.Context, arg ExternalIdent
 }
 
 const getProvider = `-- name: GetProvider :one
-SELECT type, name, enabled, config, version FROM providers WHERE id = $1
+SELECT type, name, enabled, config, version, created_at FROM providers WHERE id = $1
 `
 
 type GetProviderRow struct {
-	Type    string
-	Name    string
-	Enabled bool
-	Config  []byte
-	Version int64
+	Type      string
+	Name      string
+	Enabled   bool
+	Config    []byte
+	Version   int64
+	CreatedAt pgtype.Timestamptz
 }
 
 func (q *Queries) GetProvider(ctx context.Context, id string) (GetProviderRow, error) {
@@ -193,6 +194,7 @@ func (q *Queries) GetProvider(ctx context.Context, id string) (GetProviderRow, e
 		&i.Enabled,
 		&i.Config,
 		&i.Version,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -459,7 +461,7 @@ func (q *Queries) SetExternalIdentityToken(ctx context.Context, arg SetExternalI
 
 const setProviderEnabled = `-- name: SetProviderEnabled :execrows
 WITH put AS (
-    UPDATE providers SET enabled = $1 WHERE providers.id = $4 RETURNING providers.id
+    UPDATE providers SET enabled = $1, version = version + 1 WHERE providers.id = $4 RETURNING providers.id
 )
 INSERT INTO audit_log (event, sub, detail)
 SELECT CASE WHEN $1::boolean THEN 'provider.enabled' ELSE 'provider.disabled' END, NULL,

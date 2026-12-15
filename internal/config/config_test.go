@@ -110,6 +110,7 @@ func TestIssuerBoundaries(t *testing.T) {
 		"https://u:p@auth.example.com",
 		"https://auth.example.com?x=1",
 		"https://auth.example.com#x",
+		"https://auth.example.com#",
 		"https:///path",
 		"/path",
 		"",
