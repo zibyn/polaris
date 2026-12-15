@@ -51,20 +51,32 @@ const sessionMaxAge = 30 * 24 * 3600;
 const txMaxAge = 600;
 // Refresh this long before the access token expires, so that it still holds
 // for the calls made with it in this request.
-const refreshMargin = 60;
-// Claims about the token itself, not the User.
-const protocolClaims = [
-	"iss",
-	"aud",
-	"exp",
-	"iat",
-	"nbf",
-	"nonce",
-	"at_hash",
-	"c_hash",
-	"azp",
-	"jti",
-];
+const refreshMargin = 30;
+// Claims about the User (docs/spec/protocol.md, 令牌): the standard claims
+// the SDK's scopes ask for. Protocol claims (sid, amr, auth_time, acr, iss, …)
+// stay server side.
+const userClaims = new Set([
+	"sub",
+	"email",
+	"email_verified",
+	"phone_number",
+	"phone_number_verified",
+	"name",
+	"family_name",
+	"given_name",
+	"middle_name",
+	"nickname",
+	"preferred_username",
+	"profile",
+	"picture",
+	"website",
+	"gender",
+	"birthdate",
+	"zoneinfo",
+	"locale",
+	"updated_at",
+	"address",
+]);
 
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -106,8 +118,10 @@ export function createPolaris(config: PolarisConfig) {
 
 	const userOf = (claims: oidc.IDToken | undefined): User | undefined => {
 		if (!claims) return undefined;
-		const user: Record<string, unknown> = { ...claims };
-		for (const c of protocolClaims) delete user[c];
+		const user: Record<string, unknown> = {};
+		for (const c of userClaims) {
+			if (claims[c] !== undefined) user[c] = claims[c];
+		}
 		return user as User;
 	};
 
@@ -147,7 +161,7 @@ export function createPolaris(config: PolarisConfig) {
 		}
 	};
 
-	/** The refreshed session, or null when Polaris refused the refresh token. */
+	/** The refreshed session, or null when Polaris ended the Session (invalid_grant). */
 	const refresh = (s: Stored) => {
 		let p = inflight.get(s.rt);
 		if (!p) {
@@ -159,9 +173,15 @@ export function createPolaris(config: PolarisConfig) {
 					);
 					return stored(tokens, userOf(tokens.claims()) ?? s.user);
 				} catch (err) {
-					// Polaris said no (the Session ended): signed out. Anything else,
-					// like the network, keeps the cookie for the next try.
-					if (err instanceof oidc.ResponseBodyError) return null;
+					// Only invalid_grant means the Session ended: signed out. Anything
+					// else (invalid_client, 429, 5xx, the network) keeps the cookie
+					// and tokens for the next try.
+					if (
+						err instanceof oidc.ResponseBodyError &&
+						err.error === "invalid_grant"
+					) {
+						return null;
+					}
 					throw err;
 				}
 			})().finally(() => inflight.delete(s.rt));

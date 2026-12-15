@@ -1,8 +1,10 @@
 # SDK 行为说明
 
-所有官方 SDK 都按这份说明实现;不用 SDK、自己调 HTTP API 的集成方也必须做到其中标 **必须** 的几条。端点细节见 `/v1/auth/openapi.json`。
+官方 SDK 有两种形态:直连 App(KMP)和 Web(Node)。直连 App 走直连认证 API,登录与登出方式有自己的规则,见“直连 App（KMP）”;两边共用的刷新、令牌重用与登出原则见“跨 SDK 规则”。不用 SDK、自己调 HTTP API 的集成方也必须做到其中标 **必须** 的几条。端点细节见 `/v1/auth/openapi.json`。
 
-## 登录
+## 直连 App（KMP）
+
+### 登录
 
 - **PKCE**:每次登录生成新的 `code_verifier`(43 个 base64url 字符,至少 240 位随机),第一步带上 `code_challenge`(S256);同一个 `auth_session` 内沿用,兑换 code 时带上 `code_verifier`,不带 `redirect_uri`。
 - **协议版本**:每个 challenge 请求都带 User 勾选同意的 `terms_version`(`GET /v1/auth/terms` 的 `version`)。实例尚未配置协议(`version` 为空)时任意版本都行,空串也可以。
@@ -13,7 +15,7 @@
 - **登录方式不可用**:`403 login_method_not_allowed` 表示这个 Application 不允许刚用的登录方式,`403 no_login_method` 表示它现在一种可用的都没有(ADR 0027)。都不带 `auth_session`,重试没用:前者换一种方式,后者提示"该应用没有可用的登录方式，请联系管理员"。
 - **没有权限**:`403 application_access_denied` 表示 User 登录成功,但这个 Application 要求 User 在它的默认 API 上有 Role,而他一个都没有。不带 `auth_session`,重试没用:提示"你没有该应用的使用权限，请联系管理员",并允许切换账号。见 [rbac.md](spec/rbac.md#签发时检查-role)。
 
-## Passkey
+### Passkey
 
 - **系统界面**:断言和注册都由系统凭证 API 完成(Android Credential Manager、iOS ASAuthorization),SDK 不带界面,也不自己实现 WebAuthn。服务的 options 是 `publicKey` 包一层的 `PublicKeyCredentialCreationOptionsJSON` / `PublicKeyCredentialRequestOptionsJSON`;Credential Manager 要的是里面那层,SDK 拆开再给。
 - **登录(两次往返)**:第一步在 challenge 上带 `passkey=begin`,得到 `200 {auth_session, options}`(**不发 PoW**:begin 不验证任何凭证,由按 IP 的预算兜底);把 `options.publicKey` 交给系统界面,拿到断言后在同一 `auth_session` 上带 `passkey=<AuthenticationResponseJSON>` 提交,得到授权码,或 `403 insufficient_authorization` 带 `next`(照常按 `next` 走)。断言被拒(含 challenge 重放)时服务端作废这个 `auth_session`,要重新 begin。
@@ -22,29 +24,32 @@
 - **User 取消**:关掉系统界面不是失败,是可区分的结果(KMP:`PolarisException.PASSKEY_CANCELLED`),界面保持原样。系统给不出凭证的其它原因(iOS 没声明关联域等)照常按失败抛出,不要当成取消。
 - **关联文件**:系统只在 RP ID 与 App 声明过关联时才弹界面——iOS 的 Associated Domains `webcredentials:`、Android 的 `/.well-known/assetlinks.json`。两者都按管理端登记的 Team ID + Bundle ID、包名 + 签名指纹生成,`/.well-known/` 始终返回这两个文件,不受 Passkey 开关影响。
 
-## 刷新
-
-- **single-flight(必须)**:同一时间只有一个刷新请求,其余调用方等它的结果。服务端的宽限窗口(见下)只兜住丢失的响应,不能代替 single-flight。
-- **时机**:access token 剩余不足 30 秒时刷新;刷新后旧 refresh token 立刻作废,新令牌原子地写入存储。
-- **网络失败、5xx**:保留现有令牌,下次再试。若服务端已完成轮换而响应丢失,下次刷新会用到旧 token:60 秒内服务端走宽限,签发一组新令牌;超过 60 秒则按重用处理。
-
-## refresh token 重用后
-
-最近一次被换下的 refresh token,换下后 60 秒内再拿来刷新,服务端不算重用:基于当前状态再轮换一次,签发一组全新的令牌(不是丢失的那组),Session 照常。并发刷新的输家同样走宽限。更早换下的 token,或超过 60 秒才回来的 token,算重用。用已用 token 调 `/revoke` 始终终止 Session。
-
-服务端发现重用时终止整个 Session:旧 token、新 token 和这个 Session 签发的 access token(在 Account API 上立即,在业务后端最多滞后 10 分钟)都失效。`/token` 返回 `invalid_grant` 时 SDK 清空本地令牌,报告"已登出"(KMP:`PolarisException.SIGNED_OUT`),App 应回到登录页。被吊销、过期、在账号中心下线、账号被删除,表现相同。
-
-## 登出
-
-- 向 `/revoke`(RFC 7009)吊销 refresh token,这会结束服务端的 Session。
-- **尽力而为**:吊销失败(离线等)也照样清空本地令牌,登出总是成功;残留的 Session 闲置到期,或由 User 在账号中心下线。
-
-## 注销账号
+### 注销账号
 
 - `POST /v1/auth/delete`,带 access token。要求 10 分钟内登录过:否则 401 `insufficient_user_authentication`,App 应让 User 确认后重新登录,再调一次。
 - 成功(204)后清空本地令牌。最后一个所有者不能注销(409)。
 - **待激活账号**:这类账号没有令牌,不能调 `POST /v1/auth/delete`。在 `next: "password"` 的同一 `auth_session` 上提交 `delete=true`(任意非空值,不带 `altcha`)即可注销,服务端为此路径返回 `400 access_denied` 表示账号已注销;KMP 用 `deletePendingAccount(session)` 封装,把 `access_denied` 视为成功并清空本地令牌,其他错误照常抛出。
 
-## 令牌存储
+### 令牌存储
 
 默认加密存储:iOS Keychain(`AfterFirstUnlockThisDeviceOnly`,不同步、不随备份迁移到别的设备),Android Keystore 中的 AES-GCM 密钥加密后存入私有 SharedPreferences;解不开(如密钥丢失)视为未登录。存储接口可替换。
+
+## 跨 SDK 规则
+
+### 刷新
+
+- **single-flight(必须)**:同一时间只有一个刷新请求,其余调用方等它的结果。服务端的宽限窗口(见下)只兜住丢失的响应,不能代替 single-flight。
+- **时机**:access token 剩余不足 30 秒时刷新(KMP 与 Node 一致);刷新后旧 refresh token 立刻作废,新令牌原子地写入存储。
+- **网络失败、5xx**:保留现有令牌,下次再试。若服务端已完成轮换而响应丢失,下次刷新会用到旧 token:60 秒内服务端走宽限,签发一组新令牌;超过 60 秒则按重用处理。
+
+### refresh token 重用后
+
+最近一次被换下的 refresh token,换下后 60 秒内再拿来刷新,服务端不算重用:基于当前状态再轮换一次,签发一组全新的令牌(不是丢失的那组),Session 照常。并发刷新的输家同样走宽限。更早换下的 token,或超过 60 秒才回来的 token,算重用。用已用 token 调 `/revoke` 始终终止 Session。
+
+服务端发现重用时终止整个 Session:旧 token、新 token 和这个 Session 签发的 access token(在 Account API 上立即,在业务后端最多滞后 10 分钟)都失效。`/token` 返回 `invalid_grant` 时 SDK 清空本地令牌(KMP 清空存储并抛 `PolarisException.SIGNED_OUT`,Node 清掉会话 cookie 并返回 `null`),报告"已登出",App 应回到登录页。其他刷新错误(`invalid_client`、429、5xx、网络错误等)保留令牌并抛出,不当作已登出。被吊销、过期、在账号中心下线、账号被删除,表现相同。
+
+### 登出
+
+- **直连 App(KMP)**:向 `/revoke`(RFC 7009)吊销 refresh token,这会结束服务端的 Session。
+- **Web(Node)**:用 RP-Initiated Logout(不是 `/revoke`):清掉会话 cookie,跳转到 discovery 的 `end_session_endpoint`(带 `client_id` 与 `post_logout_redirect_uri`,不带 `id_token_hint`),由 Polaris 请 User 确认后结束 Session 并回到 `baseURL`。
+- **尽力而为**:直连 App 吊销失败(离线等)也照样清空本地令牌,登出总是成功;残留的 Session 闲置到期,或由 User 在账号中心下线。Web 的 `/auth/logout` 收到 POST 后清会话 cookie 并跳转。

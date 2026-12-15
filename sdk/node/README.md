@@ -66,8 +66,8 @@ const { session, headers } = await polaris.getSession(request);
 // 把 headers 里的 Set-Cookie 加到响应上(有就必须加)
 ```
 
-- `user` 是 ID token 里关于 User 的 claim(`sub`、`name`、`email`……),每次刷新时更新,不调 `/userinfo`。
-- `accessToken` 只有一个,`aud` 是 Application 的默认 API。快过期(剩不到 60 秒)时自动刷新;Polaris 拒绝刷新(Session 已终止)就清掉 cookie、返回 `null`。网络错误会抛出,cookie 保留,下次再试。
+- `user` 是 ID token 里关于 User 的 claim(`sub`、`name`、`email`……),只保留 `docs/spec/protocol.md` 里的 User claim;`sid`、`amr`、`auth_time`、`acr`、`iss` 等协议 claim 不会出现在 `session.user` 里。每次刷新时更新,不调 `/userinfo`。
+- `accessToken` 只有一个,`aud` 是 Application 的默认 API。快过期(剩不到 30 秒)时自动刷新;Polaris 返回 `invalid_grant`(Session 已终止)才清掉 cookie、返回 `null`。其他刷新错误(`invalid_client`、429、5xx、网络错误等)会抛出,cookie 和令牌保留,下次再试。
 - **刷新后的 cookie 必须写回浏览器**:refresh token 每次刷新都轮换,旧的超过 60 秒宽限期再用就算重用,整个 Session 会被终止(ADR 0019)。所以 `getSession` 一旦刷新,`headers` 里就带着新的 `Set-Cookie`,调用方要把它加到响应上。
 
 不能写 cookie 的地方(Next 的 Server Component)用只读模式,它绝不刷新:
