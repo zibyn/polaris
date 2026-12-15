@@ -33,8 +33,8 @@ func (e *env) passkeyOnlyOwner(a *passkeytest.Authenticator) []string {
 }
 
 // A User whose 两步验证 is on by a Passkey alone is asked for the second
-// step after the password: the page opens on the 恢复码 form, with no TOTP
-// to switch to, and offers the Passkey. A TOTP code is no way past it.
+// step after the password: the page offers the Passkey and puts the 恢复码
+// behind a link, with no TOTP. A TOTP code is no way past it.
 func TestHostedPasskeyOnlyTwoFactor(t *testing.T) {
 	e := start(t)
 	a := passkeytest.New(t)
@@ -42,8 +42,8 @@ func TestHostedPasskeyOnlyTwoFactor(t *testing.T) {
 
 	_, page := e.authorize("")
 	_, page = e.submit(page, "owner", "password1")
-	if !strings.Contains(page, `name="recovery_code"`) || strings.Contains(page, totpForm) || strings.Contains(page, "使用验证器") {
-		t.Fatalf("want the 恢复码 form: %s", page)
+	if strings.Contains(page, `name="recovery_code"`) || strings.Contains(page, totpForm) || strings.Contains(page, "使用验证器") || !strings.Contains(page, `?recovery">使用恢复码</a>`) {
+		t.Fatalf("want the Passkey offered and the 恢复码 behind a link: %s", page)
 	}
 	_, ok := optionsOf(t, page)
 	if !ok {
@@ -64,6 +64,10 @@ func TestHostedPasskeyOnlyTwoFactor(t *testing.T) {
 	e.newBrowser()
 	_, page = e.authorize("")
 	_, page = e.submit(page, "owner", "password1")
+	_, page = e.link(page, "使用恢复码")
+	if !strings.Contains(page, `name="recovery_code"`) {
+		t.Fatalf("want the 恢复码 form: %s", page)
+	}
 	resp, _ = e.post(page, url.Values{"op": {"totp"}, "recovery_code": {codes[0]}})
 	if amr, _ := e.idToken(e.code(resp))["amr"].([]any); !slices.Equal(amr, []any{"pwd", "otp", "mfa"}) {
 		t.Fatalf("amr after a 恢复码: %v", amr)

@@ -258,24 +258,27 @@ addEventListener("DOMContentLoaded", () => {
 </form>
 {{else}}
 {{if .Excluded}}<p>{{t "这次登录只能使用恢复码完成两步验证，也可以改用其他方式登录。"}}</p>{{end}}
+{{if .Recovery}}
 <form method="post" action="{{.Action}}">
   <input type="hidden" name="op" value="totp">
-  {{if .Recovery}}
   <p>{{t "每个恢复码只能使用一次。"}}</p>
   <label>{{t "恢复码"}}
     <input name="recovery_code" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus>
   </label>
   <button>{{t "登录"}}</button>
-  {{if .HasTOTP}}<a href="{{.Action}}">{{t "使用验证器"}}</a>{{end}}
-  {{else}}
+  {{if .HasTOTP}}<a href="{{.Action}}">{{t "使用验证器"}}</a>{{else if or .Codes .Passkey}}<a href="{{.Action}}">{{t "使用其他方式"}}</a>{{end}}
+</form>
+{{else if .HasTOTP}}
+<form method="post" action="{{.Action}}">
+  <input type="hidden" name="op" value="totp">
   <p>{{t "输入验证器 App 中的 6 位验证码。"}}</p>
   <label>{{t "验证码"}}
     <input name="totp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus>
   </label>
   <button>{{t "登录"}}</button>
   <a href="{{.Action}}?recovery">{{t "使用恢复码"}}</a>
-  {{end}}
 </form>
+{{end}}
 {{range .Codes}}
 <form method="post" action="{{$.Action}}">
   <input type="hidden" name="factor" value="{{.Factor}}">
@@ -285,6 +288,7 @@ addEventListener("DOMContentLoaded", () => {
 {{if .Passkey}}<p class="or" hidden>{{t "或"}}</p>
 <button type="button" id="passkey-login" hidden>{{t "使用 Passkey"}}</button>
 {{template "passkey" .}}{{end}}
+{{if and (not .Recovery) (not .HasTOTP)}}<p><a href="{{.Action}}?recovery">{{t "使用恢复码"}}</a></p>{{end}}
 {{end}}
 {{else if .Consent}}<h1>{{if .Terms.TermsVersion}}{{t "协议已更新"}}{{else}}{{t "继续登录"}}{{end}}</h1>
 {{if .Terms.TermsVersion}}<p>{{t "请阅读并同意新版协议。"}}</p>{{end}}

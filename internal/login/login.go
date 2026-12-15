@@ -1009,14 +1009,16 @@ func hash(token string) []byte {
 type loginPage struct {
 	Client, Action, Error string
 	Terms                 sqlc.TermsRow
-	// TwoFactor: a User past the first factor must enter a TOTP code, or a 恢复码
-	// on the Recovery form. HasTOTP: they have one; without, their 两步验证 is
-	// on by a Passkey alone, so the Recovery form is all there is to type into.
+	// TwoFactor: a User past the first factor must pass 两步验证 with a TOTP
+	// code, a Passkey, a code factor, or a 恢复码 on the Recovery form.
+	// HasTOTP: they have a TOTP. Recovery: the User asked for the 恢复码
+	// form (?recovery), the recovery path, never the default.
 	TwoFactor, Recovery, HasTOTP bool
 	// Codes: the code factors the 两步验证 step offers, each a button that
 	// sends one; CodeFactor: the one just sent, whose code the step takes.
-	// Excluded: every factor the User has was left out of this login (the
-	// first factor's own channel), so only a 恢复码 is left.
+	// Excluded: no verification factor is offered in this login (none usable,
+	// or all were left out: the first factor's own channel), so only a
+	// 恢复码 goes on.
 	Codes      []codeFactor
 	CodeFactor string
 	Excluded   bool
@@ -1147,7 +1149,6 @@ func (s *Service) render(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 		}
 		offered := f.SecondStep(pl.AMR)
 		p.HasTOTP = slices.Contains(offered, twofactor.FactorTOTP)
-		p.Recovery = p.Recovery || !p.HasTOTP
 		p.Excluded = f.Excluded(pl.AMR)
 		if p.Codes, err = s.codeFactors(ctx, pl.Sub, offered); err != nil {
 			return goidc.StatusFailure, err

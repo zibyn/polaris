@@ -190,17 +190,17 @@ addEventListener("DOMContentLoaded", () => {
 <p class="error" role="alert">验证码不正确或已用过</p>
 
 
+
 <form method="post" action="/authorize/abc">
   <input type="hidden" name="op" value="totp">
-  
   <p>输入验证器 App 中的 6 位验证码。</p>
   <label>验证码
     <input name="totp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus>
   </label>
   <button>登录</button>
   <a href="/authorize/abc?recovery">使用恢复码</a>
-  
 </form>
+
 
 <p class="or" hidden>或</p>
 <button type="button" id="passkey-login" hidden>使用 Passkey</button>
@@ -255,6 +255,7 @@ addEventListener("DOMContentLoaded", () => {
   } catch {}
 });
 </script>
+
 
 
 </main>

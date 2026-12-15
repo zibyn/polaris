@@ -131,6 +131,25 @@ func TestHostedSecondStepByCode(t *testing.T) {
 	}
 }
 
+// A User whose 两步验证 is on by a code factor alone (no TOTP) is not led
+// to the 恢复码 form: the page offers the code to send, and 恢复码 only
+// when asked for (ADR 0038).
+func TestHostedSecondStepWithoutTOTPOffersCodes(t *testing.T) {
+	e := start(t)
+	e.ownerCodeFactors("phone")
+	page := e.passwordToSecondStep()
+	if strings.Contains(page, `name="recovery_code"`) || !strings.Contains(page, "发送验证码到 138****8000") || !strings.Contains(page, `?recovery">使用恢复码</a>`) {
+		t.Fatalf("want the send button and a 恢复码 link, not the 恢复码 form: %s", page)
+	}
+	_, page = e.link(page, "使用恢复码")
+	if !strings.Contains(page, `name="recovery_code"`) {
+		t.Fatalf("want the 恢复码 form after asking for it: %s", page)
+	}
+	if _, page = e.link(page, "使用其他方式"); strings.Contains(page, `name="recovery_code"`) || !strings.Contains(page, "发送验证码到 138****8000") {
+		t.Fatalf("want the code factor offered again: %s", page)
+	}
+}
+
 // A phone number replaced, in the account center or by an admin (both
 // identity.ReplaceIdentifier), takes the factor along: the second step's
 // code goes to the new one (ADR 0038).
@@ -154,13 +173,13 @@ func TestReplacedPhoneKeepsTheFactor(t *testing.T) {
 
 // A code login does not offer a code over its own channel at the second
 // step; with nothing else left, the 恢复码 is all there is, and the page says
-// to sign in another way (ADR 0038).
+// so and links to it (ADR 0038).
 func TestHostedSecondStepLeavesOutTheFirstChannel(t *testing.T) {
 	e := start(t)
 	e.ownerCodeFactors("phone", "email")
 	_, page := e.authorize("")
 	_, page = e.codeLogin(page, ownerPhone, ownerPhone)
-	if strings.Contains(page, "138****8000") || !strings.Contains(page, "发送验证码到 o***@example.com") {
+	if strings.Contains(page, "138****8000") || !strings.Contains(page, "发送验证码到 o***@example.com") || strings.Contains(page, `name="recovery_code"`) {
 		t.Fatalf("an SMS login's second step: %s", page)
 	}
 	// Nor is it sent when asked anyway.
@@ -174,8 +193,12 @@ func TestHostedSecondStepLeavesOutTheFirstChannel(t *testing.T) {
 	}
 	_, page = e.authorize("")
 	_, page = e.codeLogin(page, ownerPhone, ownerPhone)
-	if strings.Contains(page, "发送验证码到") || !strings.Contains(page, `name="recovery_code"`) || !strings.Contains(page, "改用其他方式登录") {
-		t.Errorf("only the recovery code, and a hint, when the one factor is the first's channel: %s", page)
+	if strings.Contains(page, "发送验证码到") || strings.Contains(page, `name="recovery_code"`) || !strings.Contains(page, "改用其他方式登录") || !strings.Contains(page, `?recovery">使用恢复码</a>`) {
+		t.Errorf("only a 恢复码 link and a hint, when the one factor is the first's channel: %s", page)
+	}
+	_, page = e.link(page, "使用恢复码")
+	if !strings.Contains(page, `name="recovery_code"`) {
+		t.Errorf("want the 恢复码 form after asking for it: %s", page)
 	}
 }
 

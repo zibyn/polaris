@@ -190,17 +190,17 @@ addEventListener("DOMContentLoaded", () => {
 
 
 
+
 <form method="post" action="/authorize/abc">
   <input type="hidden" name="op" value="totp">
-  
   <p>每个恢复码只能使用一次。</p>
   <label>恢复码
     <input name="recovery_code" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus>
   </label>
   <button>登录</button>
   <a href="/authorize/abc">使用验证器</a>
-  
 </form>
+
 
 <p class="or" hidden>或</p>
 <button type="button" id="passkey-login" hidden>使用 Passkey</button>
@@ -255,6 +255,7 @@ addEventListener("DOMContentLoaded", () => {
   } catch {}
 });
 </script>
+
 
 
 </main>

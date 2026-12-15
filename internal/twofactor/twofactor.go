@@ -160,10 +160,10 @@ func (f Factors) SecondStep(amr []string) []Factor {
 	})
 }
 
-// Excluded is whether SecondStep left out every Usable factor: only a 恢复码
-// is left, and the User is told to sign in another way (ADR 0038).
+// Excluded is whether SecondStep offers no verification factor: only a 恢复码
+// is left, and the User is told to sign in another way (ADR 0037, 0038).
 func (f Factors) Excluded(amr []string) bool {
-	return len(f.SecondStep(amr)) == 0 && len(f.Usable()) > 0
+	return len(f.SecondStep(amr)) == 0
 }
 
 // SecondFactors reads sub's Factors.

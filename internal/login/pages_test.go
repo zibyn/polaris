@@ -88,11 +88,24 @@ func goldenCases() map[string]goldenCase {
 			p.IdentifierLabel = "邮箱"
 			p.Error = "人机验证未通过，请重试"
 		})},
-		"login-password":     {"login", with(func(p *loginPage) { p.PasswordForm = true; p.Error = "用户名或密码错误" })},
-		"login-username":     {"login", with(func(p *loginPage) { p.Username = "alice"; p.Passkey = "" })},
-		"login-code-sent":    {"login", with(func(p *loginPage) { p.Identifier = "a@b.c"; p.CodeSent = true; p.Passkey = "" })},
-		"login-totp":         {"login", with(func(p *loginPage) { p.TwoFactor, p.HasTOTP = true, true; p.Error = "验证码不正确或已用过" })},
-		"login-recovery":     {"login", with(func(p *loginPage) { p.TwoFactor, p.HasTOTP, p.Recovery = true, true, true })},
+		"login-password":  {"login", with(func(p *loginPage) { p.PasswordForm = true; p.Error = "用户名或密码错误" })},
+		"login-username":  {"login", with(func(p *loginPage) { p.Username = "alice"; p.Passkey = "" })},
+		"login-code-sent": {"login", with(func(p *loginPage) { p.Identifier = "a@b.c"; p.CodeSent = true; p.Passkey = "" })},
+		"login-totp":      {"login", with(func(p *loginPage) { p.TwoFactor, p.HasTOTP = true, true; p.Error = "验证码不正确或已用过" })},
+		"login-recovery":  {"login", with(func(p *loginPage) { p.TwoFactor, p.HasTOTP, p.Recovery = true, true, true })},
+		"login-codes": {"login", with(func(p *loginPage) {
+			p.TwoFactor = true
+			p.Codes = []codeFactor{{Factor: "sms", To: "138****8000"}}
+		})},
+		"login-recovery-codes": {"login", with(func(p *loginPage) {
+			p.TwoFactor, p.Recovery = true, true
+			p.Codes = []codeFactor{{Factor: "sms", To: "138****8000"}}
+		})},
+		"login-passkey-only": {"login", with(func(p *loginPage) { p.TwoFactor = true })},
+		"login-excluded": {"login", with(func(p *loginPage) {
+			p.TwoFactor, p.Excluded = true, true
+			p.Passkey = ""
+		})},
 		"login-consent":      {"login", with(func(p *loginPage) { p.Consent = true })},
 		"login-consent-none": {"login", with(func(p *loginPage) { p.Consent = true; p.Terms = sqlc.TermsRow{} })},
 		"login-bind": {"login", with(func(p *loginPage) {
