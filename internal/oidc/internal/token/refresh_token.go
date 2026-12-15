@@ -44,26 +44,7 @@ func generateRefreshToken(ctx oidc.Context, req request) (response, error) {
 		return response{}, goidc.WrapError(goidc.ErrorCodeInvalidGrant, "invalid grant", fmt.Errorf("the refresh token expired at %d", grant.RefreshTokenExpiresAt))
 	}
 
-	cnf := goidc.TokenConfirmation{
-		JWKThumbprint: grant.JWKThumbprint,
-	}
-	if err := validateRefreshTokenBinding(ctx, c, cnf); err != nil {
-		return response{}, err
-	}
-
-	if err := validateRefreshTokenPoP(ctx, c, cnf); err != nil {
-		return response{}, err
-	}
-
 	if err := validateScopes(ctx, req, c, &scopeValidationOptions{granted: grant.Scopes}); err != nil {
-		return response{}, err
-	}
-
-	if err := validateResources(ctx, req, &resourceValidationOptions{granted: grant.Resources}); err != nil {
-		return response{}, err
-	}
-
-	if err := validateAuthDetails(ctx, req, c, &authDetailsValidationOptions{granted: grant.AuthDetails}); err != nil {
 		return response{}, err
 	}
 
@@ -78,13 +59,6 @@ func generateRefreshToken(ctx oidc.Context, req request) (response, error) {
 			grant.RefreshTokenExpiresAt = 0
 		}
 	}
-	// Re-derive the token binding thumbprints from the current request.
-	// Only grants already bound to DPoP are updated; unbound grants stay unbound.
-	// The new values will match the originals during proof of possession (validation
-	// ensures this), but the explicit assignment keeps the intent clear.
-	if grant.JWKThumbprint != "" {
-		grant.JWKThumbprint = dpopThumbprint(ctx)
-	}
 	if err := ctx.HandleGrant(goidc.GrantRefreshToken, grant); err != nil {
 		return response{}, fmt.Errorf("could not handle grant: %w", err)
 	}
@@ -92,23 +66,17 @@ func generateRefreshToken(ctx oidc.Context, req request) (response, error) {
 		return response{}, err
 	}
 
-	tkn, tokenValue, err := Issue(ctx, grant, c, &IssuanceOptions{
-		Scopes:      req.scopes,
-		AuthDetails: req.authDetails,
-		Resources:   req.resources,
-	})
+	tkn, tokenValue, err := Issue(ctx, grant, c, &IssuanceOptions{Scopes: req.scopes})
 	if err != nil {
 		return response{}, err
 	}
 
 	tokenResp := response{
-		AccessToken:          tokenValue,
-		ExpiresIn:            tkn.LifetimeSecs(),
-		TokenType:            tkn.Type,
-		Scopes:               tkn.Scopes,
-		AuthorizationDetails: tkn.AuthDetails,
-		Resources:            tkn.Resources,
-		RefreshToken:         refreshToken,
+		AccessToken:  tokenValue,
+		ExpiresIn:    tkn.LifetimeSecs(),
+		TokenType:    tkn.Type,
+		Scopes:       tkn.Scopes,
+		RefreshToken: refreshToken,
 	}
 
 	if strutil.ContainsOpenID(tkn.Scopes) {
@@ -123,35 +91,4 @@ func generateRefreshToken(ctx oidc.Context, req request) (response, error) {
 	}
 
 	return tokenResp, nil
-}
-
-func validateRefreshTokenBinding(ctx oidc.Context, c *goidc.Client, cnf goidc.TokenConfirmation) error {
-	// For public clients, tokens are bound to the mechanism specified when
-	// issuing the first token.
-	// In that case proof of possession is verified instead of token binding.
-	if c.IsPublic() {
-		return nil
-	}
-
-	// If the refresh token was issued with DPoP, make sure the following token is bound with DPoP as well.
-	if cnf.JWKThumbprint != "" {
-		// Note that a DPoP JWT for a different key can be used to bind the token.
-		opts := bindindValidationOptions{}
-		opts.dpopRequired = true
-		if err := validateBindingDPoP(ctx, c, opts); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func validateRefreshTokenPoP(ctx oidc.Context, c *goidc.Client, cnf goidc.TokenConfirmation) error {
-	// Proof of possession validation is not needed during the refresh token
-	// for confidential clients, as they are already authenticated.
-	if !c.IsPublic() {
-		return nil
-	}
-
-	return ValidatePoP(ctx, "", cnf)
 }

@@ -2,12 +2,8 @@ package oidc_test
 
 import (
 	"context"
-	"crypto"
-	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -45,27 +41,6 @@ func TestTokenAuthnSigAlgs(t *testing.T) {
 				},
 			},
 			want: []goidc.SignatureAlgorithm{goidc.SigAlgPS256},
-		},
-		{
-			name: "secret jwt",
-			ctx: oidc.Context{
-				Configuration: &oidc.Configuration{
-					AuthnMethods:                []goidc.AuthnMethod{goidc.AuthnMethodSecretJWT},
-					AuthnMethodSecretJWTSigAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgHS256},
-				},
-			},
-			want: []goidc.SignatureAlgorithm{goidc.SigAlgHS256},
-		},
-		{
-			name: "both methods",
-			ctx: oidc.Context{
-				Configuration: &oidc.Configuration{
-					AuthnMethods:                    []goidc.AuthnMethod{goidc.AuthnMethodPrivateKeyJWT, goidc.AuthnMethodSecretJWT},
-					AuthnMethodPrivateKeyJWTSigAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgPS256},
-					AuthnMethodSecretJWTSigAlgs:     []goidc.SignatureAlgorithm{goidc.SigAlgHS256},
-				},
-			},
-			want: []goidc.SignatureAlgorithm{goidc.SigAlgPS256, goidc.SigAlgHS256},
 		},
 	}
 
@@ -125,60 +100,6 @@ func TestBaseURL(t *testing.T) {
 
 	if got := ctx.BaseURL(); got != "https://example.com/auth" {
 		t.Fatalf("BaseURL() = %q, want %q", got, "https://example.com/auth")
-	}
-}
-
-func TestBearerToken(t *testing.T) {
-	tests := []struct {
-		name     string
-		header   string
-		validate func(*testing.T, string, bool)
-	}{
-		{
-			name:   "present",
-			header: "Bearer access_token",
-			validate: func(t *testing.T, token string, ok bool) {
-				t.Helper()
-				if !ok {
-					t.Fatal("BearerToken() did not find the token")
-				}
-				if token != "access_token" {
-					t.Fatalf("BearerToken() = %q, want %q", token, "access_token")
-				}
-			},
-		},
-		{
-			name:   "missing",
-			header: "",
-			validate: func(t *testing.T, token string, ok bool) {
-				t.Helper()
-				if ok {
-					t.Fatalf("BearerToken() found unexpected token %q", token)
-				}
-			},
-		},
-		{
-			name:   "not bearer",
-			header: "DPoP token",
-			validate: func(t *testing.T, token string, ok bool) {
-				t.Helper()
-				if ok {
-					t.Fatalf("BearerToken() found unexpected token %q", token)
-				}
-			},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := newContext()
-			if test.header != "" {
-				ctx.Request.Header.Set("Authorization", test.header)
-			}
-
-			token, ok := ctx.BearerToken()
-			test.validate(t, token, ok)
-		})
 	}
 }
 
@@ -324,24 +245,6 @@ func TestTokenAndPolicyHooks(t *testing.T) {
 		run  func(*testing.T, oidc.Context)
 	}{
 		{
-			name: "token introspection client allowed",
-			run: func(t *testing.T, ctx oidc.Context) {
-				client := &goidc.Client{}
-				info := goidc.TokenInfo{}
-
-				if ctx.TokenIntrospectionIsClientAllowed(client, info) {
-					t.Fatal("TokenIntrospectionIsClientAllowed() = true, want false by default")
-				}
-
-				ctx.TokenIntrospectionIsClientAllowedFunc = func(_ context.Context, _ *goidc.Client, _ goidc.TokenInfo) bool {
-					return true
-				}
-				if !ctx.TokenIntrospectionIsClientAllowed(client, info) {
-					t.Fatal("TokenIntrospectionIsClientAllowed() = false, want true")
-				}
-			},
-		},
-		{
 			name: "token revocation client allowed",
 			run: func(t *testing.T, ctx oidc.Context) {
 				client := &goidc.Client{}
@@ -399,43 +302,6 @@ func TestTokenAndPolicyHooks(t *testing.T) {
 			},
 		},
 		{
-			name: "rar compare auth details",
-			run: func(t *testing.T, ctx oidc.Context) {
-				called := false
-				ctx.RARCompareDetailsFunc = func(_ context.Context, requested, granted []goidc.AuthDetail) error {
-					called = true
-					if requested != nil || granted != nil {
-						t.Fatal("RARCompareAuthDetails() passed unexpected values")
-					}
-					return nil
-				}
-				if err := ctx.RARCompareAuthDetails(nil, nil); err != nil {
-					t.Fatalf("RARCompareAuthDetails() error = %v", err)
-				}
-				if !called {
-					t.Fatal("RARCompareAuthDetails() did not call RARCompareDetailsFunc")
-				}
-			},
-		},
-		{
-			name: "refresh token should issue",
-			run: func(t *testing.T, ctx oidc.Context) {
-				client := &goidc.Client{}
-				grant := &goidc.Grant{}
-
-				if !ctx.RefreshTokenShouldIssue(client, grant) {
-					t.Fatal("RefreshTokenShouldIssue() = false, want true by default")
-				}
-
-				ctx.RefreshTokenShouldIssueFunc = func(context.Context, *goidc.Client, *goidc.Grant) bool {
-					return false
-				}
-				if ctx.RefreshTokenShouldIssue(client, grant) {
-					t.Fatal("RefreshTokenShouldIssue() = true, want false")
-				}
-			},
-		},
-		{
 			name: "handle grant",
 			run: func(t *testing.T, ctx oidc.Context) {
 				if err := ctx.HandleGrant(goidc.GrantClientCredentials, &goidc.Grant{}); err != nil {
@@ -488,12 +354,10 @@ func TestTokenAndPolicyHooks(t *testing.T) {
 		{
 			name: "generated values delegate to funcs",
 			run: func(t *testing.T, ctx oidc.Context) {
-				grant := &goidc.Grant{ID: "grant_id"}
 				ctx.GrantIDFunc = func(context.Context) string { return "grant" }
 				ctx.JWTIDFunc = func(context.Context) string { return "jwt" }
 				ctx.AuthCodeFunc = func(context.Context) string { return "code" }
 				ctx.RefreshTokenFunc = func(context.Context) string { return "refresh" }
-				ctx.OpaqueTokenFunc = func(context.Context, *goidc.Grant) string { return "opaque_" + grant.ID }
 
 				if got := ctx.GrantID(); got != "grant" {
 					t.Fatalf("GrantID() = %q, want %q", got, "grant")
@@ -506,9 +370,6 @@ func TestTokenAndPolicyHooks(t *testing.T) {
 				}
 				if got := ctx.RefreshToken(); got != "refresh" {
 					t.Fatalf("RefreshToken() = %q, want %q", got, "refresh")
-				}
-				if got := ctx.OpaqueTokenValue(grant); got != "opaque_grant_id" {
-					t.Fatalf("OpaqueTokenValue() = %q, want %q", got, "opaque_grant_id")
 				}
 			},
 		},
@@ -554,7 +415,6 @@ func TestManagerDelegates(t *testing.T) {
 		manager := storage.NewManager(100)
 		ctx.GrantManager = manager
 		ctx.RefreshTokenManager = manager
-		ctx.OpaqueTokenManager = manager
 
 		grant := &goidc.Grant{
 			ID:           "grant_id",
@@ -579,19 +439,6 @@ func TestManagerDelegates(t *testing.T) {
 		}
 		if gotGrant.ID != grant.ID {
 			t.Fatalf("RefreshGrantByRefreshToken().ID = %q, want %q", gotGrant.ID, grant.ID)
-		}
-
-		token := &goidc.Token{ID: "token_id", GrantID: grant.ID}
-		if err := ctx.SaveOpaqueToken(token); err != nil {
-			t.Fatalf("SaveToken() error = %v", err)
-		}
-
-		gotToken, err := ctx.OpaqueToken(token.ID)
-		if err != nil {
-			t.Fatalf("Token() error = %v", err)
-		}
-		if gotToken.ID != token.ID {
-			t.Fatalf("Token().ID = %q, want %q", gotToken.ID, token.ID)
 		}
 
 	})
@@ -742,7 +589,6 @@ func TestSimpleHelpers(t *testing.T) {
 		grant := &goidc.Grant{ID: "grant_id"}
 		token := &goidc.Token{ID: "token_id"}
 		logoutSession := &goidc.LogoutSession{ID: "logout_id"}
-		authDetail := goidc.AuthDetail{"type": "payment"}
 
 		calledVerify := false
 		ctx.VerifyClientSecretFunc = func(_ context.Context, stored, presented string) error {
@@ -772,19 +618,6 @@ func TestSimpleHelpers(t *testing.T) {
 			t.Fatalf("RequestMethod() = %q, want %q", got, http.MethodPost)
 		}
 
-		if err := ctx.RARValidateDetail(authDetail); err != nil {
-			t.Fatalf("RARValidateDetail() default error = %v", err)
-		}
-		ctx.RARValidateDetailFunc = func(_ context.Context, got goidc.AuthDetail) error {
-			if got["type"] != authDetail["type"] {
-				t.Fatalf("RARValidateDetail() detail = %v, want %v", got["type"], authDetail["type"])
-			}
-			return errors.New("invalid detail")
-		}
-		if err := ctx.RARValidateDetail(authDetail); err == nil {
-			t.Fatal("RARValidateDetail() error = nil, want non-nil")
-		}
-
 		calledDefaultPostLogout := false
 		ctx.HandleDefaultPostLogoutFunc = func(_ http.ResponseWriter, _ *http.Request, got *goidc.LogoutSession) error {
 			calledDefaultPostLogout = true
@@ -809,7 +642,7 @@ func TestSimpleHelpers(t *testing.T) {
 			t.Fatalf("AuthnSessionID() = %q, want %q", got, "authn_session_id")
 		}
 
-		opts := goidc.TokenOptions{LifetimeSecs: 123, Format: goidc.TokenFormatJWT}
+		opts := goidc.TokenOptions{LifetimeSecs: 123}
 		ctx.TokenOptionsFunc = func(_ context.Context, gotGrant *goidc.Grant, gotClient *goidc.Client) goidc.TokenOptions {
 			if gotGrant.ID != grant.ID || gotClient.ID != client.ID {
 				t.Fatal("TokenOptions() received unexpected grant or client")
@@ -864,9 +697,6 @@ func TestSimpleHelpers(t *testing.T) {
 			t.Fatal(diff)
 		}
 
-		if got := ctx.ClientSecret(); len(got) != 64 {
-			t.Fatalf("len(ClientSecret()) = %d, want 64", len(got))
-		}
 	})
 }
 
@@ -1025,55 +855,13 @@ func TestSign(t *testing.T) {
 	}
 }
 
-func TestSignWithSigner(t *testing.T) {
-	signingKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("rsa.GenerateKey() error = %v", err)
-	}
-
-	ctx := oidc.Context{
-		Configuration: &oidc.Configuration{
-			SignerFunc: func(context.Context, goidc.SignatureAlgorithm) (string, crypto.Signer, error) {
-				return "random_key_id", testSigner{signer: signingKey}, nil
-			},
-		},
-	}
-
-	jws, err := ctx.Sign(map[string]any{goidc.ClaimSubject: "random@email.com"}, goidc.SigAlgRS256, nil)
-	if err != nil {
-		t.Fatalf("Sign() error = %v", err)
-	}
-
-	parsedJWS, err := jwt.ParseSigned(jws, []goidc.SignatureAlgorithm{goidc.SigAlgRS256})
-	if err != nil {
-		t.Fatalf("jwt.ParseSigned() error = %v", err)
-	}
-
-	var claims map[string]any
-	if err := parsedJWS.Claims(signingKey.Public(), &claims); err != nil {
-		t.Fatalf("parsedJWS.Claims() error = %v", err)
-	}
-	if claims[goidc.ClaimSubject] != "random@email.com" {
-		t.Fatalf("claims[sub] = %v, want %q", claims[goidc.ClaimSubject], "random@email.com")
-	}
-}
-
 func newContext() oidc.Context {
 	return oidc.Context{
 		Configuration: &oidc.Configuration{
-			TokenIntrospectionIsClientAllowedFunc: func(context.Context, *goidc.Client, goidc.TokenInfo) bool {
-				return false
-			},
 			TokenRevocationIsClientAllowedFunc: func(context.Context, *goidc.Client) bool {
 				return false
 			},
 			HandleErrorFunc: func(context.Context, error) {},
-			RARValidateDetailFunc: func(context.Context, goidc.AuthDetail) error {
-				return nil
-			},
-			RefreshTokenShouldIssueFunc: func(context.Context, *goidc.Client, *goidc.Grant) bool {
-				return true
-			},
 			HandleGrantFunc: func(context.Context, goidc.GrantType, *goidc.Grant) error {
 				return nil
 			},
@@ -1096,16 +884,4 @@ func newContext() oidc.Context {
 		Request:  httptest.NewRequest(http.MethodGet, "https://example.com", nil),
 		Response: httptest.NewRecorder(),
 	}
-}
-
-type testSigner struct {
-	signer *rsa.PrivateKey
-}
-
-func (s testSigner) Public() crypto.PublicKey {
-	return s.signer.PublicKey
-}
-
-func (s testSigner) Sign(rand io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
-	return s.signer.Sign(rand, digest, opts)
 }

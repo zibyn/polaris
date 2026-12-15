@@ -30,36 +30,14 @@ func NewConfiguration(ctx oidc.Context) goidc.Configuration {
 		TokenAuthnSigAlgs:          ctx.TokenAuthnSigAlgs(),
 		IssuerResponseParamEnabled: ctx.IssuerRespParamEnabled,
 		ClaimsParamEnabled:         ctx.ClaimsParamEnabled,
-		AuthDetailsEnabled:         ctx.RAREnabled,
-		AuthDetailTypesSupported:   ctx.RARDetailTypes,
 		ACRs:                       ctx.ACRs,
 		DisplayValues:              ctx.DisplayValues,
-	}
-
-	if ctx.DPoPEnabled {
-		config.DPoPSigAlgs = ctx.DPoPSigAlgs
-	}
-
-	if ctx.TokenIntrospectionEnabled {
-		config.TokenIntrospectionEndpoint = ctx.BaseURL() + ctx.TokenIntrospectionEndpoint
-		config.TokenIntrospectionAuthnMethods = ctx.AuthnMethods
-		config.TokenIntrospectionAuthnSigAlgs = ctx.TokenAuthnSigAlgs()
 	}
 
 	if ctx.TokenRevocationEnabled {
 		config.TokenRevocationEndpoint = ctx.BaseURL() + ctx.TokenRevocationEndpoint
 		config.TokenRevocationAuthnMethods = ctx.AuthnMethods
 		config.TokenRevocationAuthnSigAlgs = ctx.TokenAuthnSigAlgs()
-	}
-
-	if ctx.UserInfoEncEnabled {
-		config.UserInfoKeyEncAlgs = ctx.UserInfoKeyEncAlgs
-		config.UserInfoContentEncAlgs = ctx.UserInfoContentEncAlgs
-	}
-
-	if ctx.IDTokenEncEnabled {
-		config.IDTokenKeyEncAlgs = ctx.IDTokenKeyEncAlgs
-		config.IDTokenContentEncAlgs = ctx.IDTokenContentEncAlgs
 	}
 
 	if ctx.PKCEEnabled {

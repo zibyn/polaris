@@ -52,13 +52,6 @@ func generateAuthCodeToken(ctx oidc.Context, req request) (response, error) {
 			return response{}, goidc.WrapError(goidc.ErrorCodeInvalidGrant, "invalid grant", errors.New("the authorization code has expired"))
 		}
 
-		if err := ValidateBinding(ctx, c, &bindindValidationOptions{
-			dpopRequired:      grant.JWKThumbprint != "",
-			dpopJWKThumbprint: grant.JWKThumbprint,
-		}); err != nil {
-			return response{}, err
-		}
-
 		if req.redirectURI != grant.AuthParams.RedirectURI {
 			return response{}, goidc.WrapError(goidc.ErrorCodeInvalidGrant, "invalid grant", errors.New("the redirect_uri does not match the authorization code"))
 		}
@@ -67,41 +60,26 @@ func generateAuthCodeToken(ctx oidc.Context, req request) (response, error) {
 			return response{}, err
 		}
 
-		if err := validateResources(ctx, req, &resourceValidationOptions{granted: grant.Resources}); err != nil {
-			return response{}, err
-		}
-
-		if err := validateAuthDetails(ctx, req, c, &authDetailsValidationOptions{granted: grant.AuthDetails}); err != nil {
-			return response{}, err
-		}
-
 		if err := validateScopes(ctx, req, c, &scopeValidationOptions{granted: grant.Scopes}); err != nil {
 			return response{}, err
 		}
 
-		grant.JWKThumbprint = dpopThumbprint(ctx)
 		grant.AuthCodeConsumedAt = timeutil.TimestampNow()
 		if err := ctx.SaveGrant(grant); err != nil {
 			return response{}, err
 		}
 
-		tkn, tokenValue, err := Issue(ctx, grant, c, &IssuanceOptions{
-			Scopes:      req.scopes,
-			AuthDetails: req.authDetails,
-			Resources:   req.resources,
-		})
+		tkn, tokenValue, err := Issue(ctx, grant, c, &IssuanceOptions{Scopes: req.scopes})
 		if err != nil {
 			return response{}, err
 		}
 
 		resp := response{
-			AccessToken:          tokenValue,
-			ExpiresIn:            tkn.LifetimeSecs(),
-			TokenType:            tkn.Type,
-			RefreshToken:         grant.RefreshToken,
-			Scopes:               tkn.Scopes,
-			AuthorizationDetails: tkn.AuthDetails,
-			Resources:            tkn.Resources,
+			AccessToken:  tokenValue,
+			ExpiresIn:    tkn.LifetimeSecs(),
+			TokenType:    tkn.Type,
+			RefreshToken: grant.RefreshToken,
+			Scopes:       tkn.Scopes,
 		}
 		if strutil.ContainsOpenID(tkn.Scopes) {
 			resp.IDToken, err = MakeIDToken(ctx, c, IDTokenOptions{

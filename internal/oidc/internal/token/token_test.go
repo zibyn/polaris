@@ -3,16 +3,12 @@ package token
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/url"
-	"strings"
 	"testing"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
-	"github.com/zibyn/polaris/internal/oidc/internal/hashutil"
 	"github.com/zibyn/polaris/internal/oidc/internal/joseutil"
 	"github.com/zibyn/polaris/internal/oidc/internal/oidc"
 	"github.com/zibyn/polaris/internal/oidc/internal/oidctest"
@@ -20,8 +16,6 @@ import (
 )
 
 func TestMakeIDToken(t *testing.T) {
-	var encryptedIDTokenJWK goidc.JSONWebKey
-
 	tests := []struct {
 		name     string
 		setup    func(*testing.T) (oidc.Context, *goidc.Client, IDTokenOptions)
@@ -90,69 +84,6 @@ func TestMakeIDToken(t *testing.T) {
 			},
 		},
 		{
-			name: "access token hash",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Client, IDTokenOptions) {
-				ctx := oidctest.NewContext(t)
-				client, _ := oidctest.NewClient(t)
-				return ctx, client, IDTokenOptions{
-					Subject:     "random_subject",
-					AccessToken: "access_token_value",
-				}
-			},
-			validate: func(t *testing.T, ctx oidc.Context, _ *goidc.Client, opts IDTokenOptions, idToken string) {
-				claims, err := oidctest.SafeClaims(idToken, oidctest.PrivateJWKS(t, ctx).Keys[0])
-				if err != nil {
-					t.Fatalf("error parsing claims: %v", err)
-				}
-				want := hashutil.HalfHash(opts.AccessToken, ctx.IDTokenDefaultSigAlg)
-				if claims[goidc.ClaimAccessTokenHash] != want {
-					t.Fatalf("%s = %v, want %s", goidc.ClaimAccessTokenHash, claims[goidc.ClaimAccessTokenHash], want)
-				}
-			},
-		},
-		{
-			name: "authorization code hash",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Client, IDTokenOptions) {
-				ctx := oidctest.NewContext(t)
-				client, _ := oidctest.NewClient(t)
-				return ctx, client, IDTokenOptions{
-					Subject:           "random_subject",
-					AuthorizationCode: "authorization_code_value",
-				}
-			},
-			validate: func(t *testing.T, ctx oidc.Context, _ *goidc.Client, opts IDTokenOptions, idToken string) {
-				claims, err := oidctest.SafeClaims(idToken, oidctest.PrivateJWKS(t, ctx).Keys[0])
-				if err != nil {
-					t.Fatalf("error parsing claims: %v", err)
-				}
-				want := hashutil.HalfHash(opts.AuthorizationCode, ctx.IDTokenDefaultSigAlg)
-				if claims[goidc.ClaimAuthzCodeHash] != want {
-					t.Fatalf("%s = %v, want %s", goidc.ClaimAuthzCodeHash, claims[goidc.ClaimAuthzCodeHash], want)
-				}
-			},
-		},
-		{
-			name: "state hash",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Client, IDTokenOptions) {
-				ctx := oidctest.NewContext(t)
-				client, _ := oidctest.NewClient(t)
-				return ctx, client, IDTokenOptions{
-					Subject: "random_subject",
-					State:   "state_value",
-				}
-			},
-			validate: func(t *testing.T, ctx oidc.Context, _ *goidc.Client, opts IDTokenOptions, idToken string) {
-				claims, err := oidctest.SafeClaims(idToken, oidctest.PrivateJWKS(t, ctx).Keys[0])
-				if err != nil {
-					t.Fatalf("error parsing claims: %v", err)
-				}
-				want := hashutil.HalfHash(opts.State, ctx.IDTokenDefaultSigAlg)
-				if claims[goidc.ClaimStateHash] != want {
-					t.Fatalf("%s = %v, want %s", goidc.ClaimStateHash, claims[goidc.ClaimStateHash], want)
-				}
-			},
-		},
-		{
 			name: "pairwise subject",
 			setup: func(t *testing.T) (oidc.Context, *goidc.Client, IDTokenOptions) {
 				ctx := oidctest.NewContext(t)
@@ -178,62 +109,6 @@ func TestMakeIDToken(t *testing.T) {
 				want := map[string]any{
 					"iss": ctx.Issuer(),
 					"sub": "example.com_random_subject",
-					"aud": client.ID,
-					"iat": float64(now),
-					"exp": float64(now + ctx.IDTokenLifetimeSecs),
-				}
-				if diff := cmp.Diff(claims, want, cmpopts.EquateApprox(0, 1)); diff != "" {
-					t.Error(diff)
-				}
-			},
-		},
-		{
-			name: "encrypted",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Client, IDTokenOptions) {
-				ctx := oidctest.NewContext(t)
-				ctx.IDTokenEncEnabled = true
-				ctx.IDTokenKeyEncAlgs = []goidc.KeyEncryptionAlgorithm{goidc.KeyEncRSAOAEP256}
-				ctx.IDTokenContentEncAlgs = []goidc.ContentEncryptionAlgorithm{goidc.ContentEncAlgA128CBCHS256}
-
-				encJWK := oidctest.PrivateRSAOAEP256JWK(t, "enc_key")
-				encryptedIDTokenJWK = encJWK
-				client, _ := oidctest.NewClient(t)
-				client.IDTokenKeyEncAlg = goidc.KeyEncRSAOAEP256
-				client.JWKS = &goidc.JSONWebKeySet{
-					Keys: []goidc.JSONWebKey{encJWK.Public()},
-				}
-
-				return ctx, client, IDTokenOptions{Subject: "random_subject"}
-			},
-			validate: func(t *testing.T, ctx oidc.Context, client *goidc.Client, _ IDTokenOptions, idToken string) {
-				parts := strings.Split(idToken, ".")
-				if len(parts) != 5 {
-					t.Fatalf("expected JWE with 5 parts, got %d", len(parts))
-				}
-
-				jwe, err := jose.ParseEncrypted(
-					idToken,
-					[]goidc.KeyEncryptionAlgorithm{goidc.KeyEncRSAOAEP256},
-					[]goidc.ContentEncryptionAlgorithm{goidc.ContentEncAlgA128CBCHS256},
-				)
-				if err != nil {
-					t.Fatalf("error parsing JWE: %v", err)
-				}
-
-				innerBytes, err := jwe.Decrypt(encryptedIDTokenJWK.Key)
-				if err != nil {
-					t.Fatalf("error decrypting JWE: %v", err)
-				}
-
-				claims, err := oidctest.SafeClaims(string(innerBytes), oidctest.PrivateJWKS(t, ctx).Keys[0])
-				if err != nil {
-					t.Fatalf("error parsing inner claims: %v", err)
-				}
-
-				now := timeutil.TimestampNow()
-				want := map[string]any{
-					"iss": ctx.Issuer(),
-					"sub": "random_subject",
 					"aud": client.ID,
 					"iat": float64(now),
 					"exp": float64(now + ctx.IDTokenLifetimeSecs),
@@ -281,9 +156,6 @@ func TestIssue(t *testing.T) {
 				return ctx, grant, client
 			},
 			validate: func(t *testing.T, ctx oidc.Context, tkn *goidc.Token, grant *goidc.Grant, client *goidc.Client, tokenValue string) {
-				if tkn.Format != goidc.TokenFormatJWT {
-					t.Fatalf("Format = %s, want %s", tkn.Format, goidc.TokenFormatJWT)
-				}
 
 				claims, err := oidctest.SafeClaims(tokenValue, oidctest.PrivateJWKS(t, ctx).Keys[0])
 				if err != nil {
@@ -312,60 +184,6 @@ func TestIssue(t *testing.T) {
 			},
 		},
 		{
-			name: "opaque",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Grant, *goidc.Client) {
-				ctx := oidctest.NewContext(t)
-				ctx.OpaqueTokenEnabled = true
-				ctx.OpaqueTokenManager = oidctest.Manager(t, ctx)
-				ctx.TokenOptionsFunc = func(_ context.Context, _ *goidc.Grant, _ *goidc.Client) goidc.TokenOptions {
-					return goidc.NewOpaqueTokenOptions(60)
-				}
-				client, _ := oidctest.NewClient(t)
-				grant := &goidc.Grant{
-					ID:       "grant_id",
-					Subject:  "random_subject",
-					ClientID: client.ID,
-				}
-				return ctx, grant, client
-			},
-			validate: func(t *testing.T, _ oidc.Context, tkn *goidc.Token, _ *goidc.Grant, _ *goidc.Client, tokenValue string) {
-				if tkn.Format != goidc.TokenFormatOpaque {
-					t.Fatalf("Format = %s, want %s", tkn.Format, goidc.TokenFormatOpaque)
-				}
-				if tkn.ID != tokenValue {
-					t.Fatalf("ID = %s, want %s", tkn.ID, tokenValue)
-				}
-			},
-		},
-		{
-			name: "jwt with confirmation",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Grant, *goidc.Client) {
-				ctx := oidctest.NewContext(t)
-				client, _ := oidctest.NewClient(t)
-				grant := &goidc.Grant{
-					ID:            "grant_id",
-					Subject:       "random_subject",
-					ClientID:      client.ID,
-					JWKThumbprint: "dpop_thumbprint",
-				}
-				return ctx, grant, client
-			},
-			validate: func(t *testing.T, ctx oidc.Context, _ *goidc.Token, _ *goidc.Grant, _ *goidc.Client, tokenValue string) {
-				claims, err := oidctest.SafeClaims(tokenValue, oidctest.PrivateJWKS(t, ctx).Keys[0])
-				if err != nil {
-					t.Fatalf("error parsing claims: %v", err)
-				}
-
-				cnf, ok := claims["cnf"].(map[string]any)
-				if !ok {
-					t.Fatal("expected cnf claim in token")
-				}
-				if cnf["jkt"] != "dpop_thumbprint" {
-					t.Fatalf("cnf.jkt = %v, want dpop_thumbprint", cnf["jkt"])
-				}
-			},
-		},
-		{
 			name: "jwt with pairwise subject",
 			setup: func(t *testing.T) (oidc.Context, *goidc.Grant, *goidc.Client) {
 				ctx := oidctest.NewContext(t)
@@ -387,9 +205,6 @@ func TestIssue(t *testing.T) {
 				return ctx, grant, client
 			},
 			validate: func(t *testing.T, ctx oidc.Context, tkn *goidc.Token, grant *goidc.Grant, client *goidc.Client, tokenValue string) {
-				if tkn.Format != goidc.TokenFormatJWT {
-					t.Fatalf("Format = %s, want %s", tkn.Format, goidc.TokenFormatJWT)
-				}
 				if tkn.Subject != grant.Subject {
 					t.Fatalf("Token.Subject = %s, want %s", tkn.Subject, grant.Subject)
 				}
@@ -424,10 +239,7 @@ func TestIssue(t *testing.T) {
 				return ctx, grant, client
 			},
 			validate: func(t *testing.T, _ oidc.Context, tkn *goidc.Token, _ *goidc.Grant, _ *goidc.Client, tokenValue string) {
-				if tkn.Format != goidc.TokenFormatJWT {
-					t.Fatalf("Format = %s, want %s", tkn.Format, goidc.TokenFormatJWT)
-				}
-				if !joseutil.IsUnsignedJWT(tokenValue) {
+				if !!joseutil.IsJWS(tokenValue) {
 					t.Fatalf("got %s, want unsigned", tokenValue)
 				}
 			},
@@ -499,58 +311,6 @@ func TestGenerateToken(t *testing.T) {
 				}, client
 			},
 			wantErr: goidc.ErrorCodeInvalidClient,
-		},
-		{
-			name: "client credentials with dpop",
-			setup: func(t *testing.T) (oidc.Context, request, *goidc.Client) {
-				ctx := oidctest.NewContext(t)
-				client, secret := oidctest.NewClient(t)
-				ctx.StaticClients = append(ctx.StaticClients, client)
-				ctx.Request.PostForm = map[string][]string{
-					"client_id":     {client.ID},
-					"client_secret": {secret},
-				}
-
-				ctx.Host = "https://example.com"
-				ctx.DPoPEnabled = true
-				ctx.JWTLifetimeSecs = 9999999999999
-				ctx.DPoPSigAlgs = []goidc.SignatureAlgorithm{goidc.SigAlgES256}
-				ctx.Request.Header.Set(goidc.HeaderDPoP, "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoiYVRtMk95eXFmaHFfZk5GOVVuZXlrZG0yX0dCZnpZVldDNEI1Wlo1SzNGUSIsInkiOiI4eFRhUERFTVRtNXM1d1MzYmFvVVNNcU01R0VJWDFINzMwX1hqV2lRaGxRIn19.eyJqdGkiOiItQndDM0VTYzZhY2MybFRjIiwiaHRtIjoiUE9TVCIsImh0dSI6Imh0dHBzOi8vZXhhbXBsZS5jb20vdG9rZW4iLCJpYXQiOjE1NjIyNjUyOTZ9.AzzSCVYIimNZyJQefZq7cF252PukDvRrxMqrrcH6FFlHLvpXyk9j8ybtS36GHlnyH_uuy2djQphfyHGeDfxidQ")
-				ctx.Request.Method = http.MethodPost
-				ctx.Request.RequestURI = "/token"
-
-				return ctx, request{
-					grantType: goidc.GrantClientCredentials,
-					scopes:    "scope1",
-				}, client
-			},
-			validate: func(t *testing.T, ctx oidc.Context, tokenResp response, client *goidc.Client) {
-				claims, err := oidctest.SafeClaims(tokenResp.AccessToken, oidctest.PrivateJWKS(t, ctx).Keys[0])
-				if err != nil {
-					t.Fatalf("error parsing claims: %v", err)
-				}
-
-				now := timeutil.TimestampNow()
-				want := map[string]any{
-					"iss":       ctx.Issuer(),
-					"sub":       client.ID,
-					"client_id": client.ID,
-					"scope":     "scope1",
-					"exp":       float64(now + 60),
-					"iat":       float64(now),
-					"cnf": map[string]any{
-						"jkt": "BABEGlQNVH1K8KXO7qLKtvUFhAadQ5-dVGBfDfelwhQ",
-					},
-				}
-				if diff := cmp.Diff(
-					claims,
-					want,
-					cmpopts.IgnoreMapEntries(func(k string, _ any) bool { return k == "jti" || k == "grant_id" }),
-					cmpopts.EquateApprox(0, 1),
-				); diff != "" {
-					t.Error(diff)
-				}
-			},
 		},
 	}
 

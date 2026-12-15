@@ -3,11 +3,8 @@ package login_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
 	"html"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
@@ -16,10 +13,9 @@ import (
 
 	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/crypt"
-	"github.com/zibyn/polaris/internal/oidc/goidc"
-	oidcop "github.com/zibyn/polaris/internal/oidc/provider"
 	"github.com/zibyn/polaris/internal/provider"
 	_ "github.com/zibyn/polaris/internal/provider/oidc"
+	"github.com/zibyn/polaris/internal/provider/providertest"
 )
 
 // upstream is an OpenID Provider standing in for Google: whoever the browser
@@ -31,45 +27,8 @@ type upstream struct {
 
 func startUpstream(t *testing.T, redirectURI string) *upstream {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewUnstartedServer(nil)
-	up := &upstream{issuer: "http://" + ts.Listener.Addr().String(), sub: "google-user-1"}
-	op, err := oidcop.New(
-		oidcop.Config{
-			Issuer: up.issuer,
-			JWKS: func(context.Context) (goidc.JSONWebKeySet, error) {
-				return goidc.JSONWebKeySet{Keys: []goidc.JSONWebKey{{Key: key, KeyID: "k1", Algorithm: "RS256", Use: "sig"}}}, nil
-			},
-			IDTokenAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
-		},
-		oidcop.WithStaticClients(&goidc.Client{ID: "upstream", Secret: "shh", ClientMeta: goidc.ClientMeta{
-			RedirectURIs: []string{redirectURI}, TokenAuthnMethod: goidc.AuthnMethodSecretBasic,
-			GrantTypes: []goidc.GrantType{goidc.GrantAuthorizationCode}, ResponseTypes: []goidc.ResponseType{goidc.ResponseTypeCode},
-			ScopeIDs: "openid",
-		}}),
-		oidcop.WithScopes(goidc.ScopeOpenID),
-		oidcop.WithSecretBasicAuthn(),
-		oidcop.WithAuthCodeGrant(
-			oidcop.AuthCodeGrantConfig{ResponseTypes: []goidc.ResponseType{goidc.ResponseTypeCode}},
-			oidcop.WithPKCE([]goidc.CodeChallengeMethod{goidc.CodeChallengeMethodSHA256}, oidcop.WithPKCERequired()),
-			oidcop.WithAuthPolicies(goidc.NewPolicy("anyone",
-				func(*http.Request, *goidc.AuthnSession, *goidc.Client) bool { return true },
-				func(_ http.ResponseWriter, _ *http.Request, as *goidc.AuthnSession, _ *goidc.Client) (goidc.Status, error) {
-					as.Subject, as.GrantedScopes = up.sub, as.Scopes
-					return goidc.StatusSuccess, nil
-				})),
-		),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts.Config.Handler = op.Handler()
-	ts.Start()
-	t.Cleanup(ts.Close)
-	return up
+	u := providertest.Start(t, redirectURI)
+	return &upstream{issuer: u.Issuer, sub: u.Sub}
 }
 
 // addGoogle adds the upstream as the Provider "google" and returns it.

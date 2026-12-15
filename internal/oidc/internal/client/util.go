@@ -29,10 +29,6 @@ func Client(ctx oidc.Context, id string) (*goidc.Client, error) {
 	return nil, goidc.ErrNotFound
 }
 
-type Options struct {
-	TrustChain []string
-}
-
 func JWKByKeyID(ctx oidc.Context, c *goidc.Client, keyID string) (goidc.JSONWebKey, error) {
 	jwks, err := JWKS(ctx, c)
 	if err != nil {

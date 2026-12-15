@@ -1,18 +1,13 @@
 package joseutil
 
 import (
-	"crypto"
-	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"regexp"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
-	"github.com/zibyn/polaris/internal/oidc/internal/hashutil"
 )
 
 func Sign(claims any, signer jose.SigningKey, opts *jose.SignerOptions) (string, error) {
@@ -34,78 +29,6 @@ func Sign(claims any, signer jose.SigningKey, opts *jose.SignerOptions) (string,
 	}
 
 	return jws, nil
-}
-
-type OpaqueSigner struct {
-	ID        string
-	Algorithm goidc.SignatureAlgorithm
-	Signer    crypto.Signer
-}
-
-func (s OpaqueSigner) Public() *jose.JSONWebKey {
-	return &jose.JSONWebKey{
-		KeyID:     s.ID,
-		Key:       s.Signer.Public(),
-		Algorithm: string(s.Algorithm),
-	}
-}
-
-func (s OpaqueSigner) Algs() []jose.SignatureAlgorithm {
-	return []jose.SignatureAlgorithm{s.Algorithm}
-}
-
-func (s OpaqueSigner) SignPayload(payload []byte, alg jose.SignatureAlgorithm) ([]byte, error) {
-	h := hashutil.HashAlg(alg)
-	hasher := h.New()
-	hasher.Write(payload)
-	digest := hasher.Sum(nil)
-
-	var opts crypto.SignerOpts = h
-	if alg == jose.PS256 || alg == jose.PS384 || alg == jose.PS512 {
-		opts = &rsa.PSSOptions{
-			SaltLength: rsa.PSSSaltLengthEqualsHash,
-			Hash:       h,
-		}
-	}
-
-	return s.Signer.Sign(rand.Reader, digest, opts)
-}
-
-func Encrypt(jws string, jwk goidc.JSONWebKey, alg goidc.ContentEncryptionAlgorithm, opts *jose.EncrypterOptions) (string, error) {
-	if opts == nil {
-		opts = &jose.EncrypterOptions{}
-	}
-	if opts.ExtraHeaders[jose.HeaderType] == nil {
-		opts = opts.WithType("JWT")
-	}
-	if opts.ExtraHeaders[jose.HeaderContentType] == nil {
-		opts = opts.WithContentType("JWT")
-	}
-
-	encrypter, err := jose.NewEncrypter(
-		alg,
-		jose.Recipient{
-			Algorithm: goidc.KeyEncryptionAlgorithm(jwk.Algorithm),
-			Key:       jwk.Key,
-			KeyID:     jwk.KeyID,
-		},
-		opts,
-	)
-	if err != nil {
-		return "", err
-	}
-
-	encContent, err := encrypter.Encrypt([]byte(jws))
-	if err != nil {
-		return "", err
-	}
-
-	encContentString, err := encContent.CompactSerialize()
-	if err != nil {
-		return "", err
-	}
-
-	return encContentString, nil
 }
 
 func Unsigned(claims any, opts *jose.SignerOptions) string {
@@ -135,34 +58,9 @@ func Unsigned(claims any, opts *jose.SignerOptions) string {
 	return headerB64 + "." + claimsB64 + "."
 }
 
-func IsUnsignedJWT(token string) bool {
-	isJWS, _ := regexp.MatchString(
-		"(^[\\w-]+\\.[\\w-]+\\.$)",
-		token,
-	)
-	return isJWS
-}
-
 func IsJWS(token string) bool {
 	isJWS, _ := regexp.MatchString("(^[\\w-]+\\.[\\w-]+\\.[\\w-]+$)", token)
 	return isJWS
-}
-
-func IsJWE(token string) bool {
-	isJWS, _ := regexp.MatchString("(^[\\w-]+\\.[\\w-]+\\.[\\w-]+\\.[\\w-]+\\.[\\w-]+$)", token)
-	return isJWS
-}
-
-// KeyByAlgorithms returns the first JWK that matches the given algorithms.
-func KeyByAlgorithms(jwks goidc.JSONWebKeySet, algs []goidc.SignatureAlgorithm) (goidc.JSONWebKey, error) {
-	for _, alg := range algs {
-		jwk, err := jwks.KeyByAlg(string(alg))
-		if err != nil {
-			continue
-		}
-		return jwk, nil
-	}
-	return goidc.JSONWebKey{}, errors.New("could not find a valid jwk matching the algorithms")
 }
 
 func KeyUsage(key goidc.JSONWebKey) goidc.KeyUsage {
@@ -176,8 +74,6 @@ func KeyUsage(key goidc.JSONWebKey) goidc.KeyUsage {
 		string(goidc.SigAlgPS256), string(goidc.SigAlgPS384), string(goidc.SigAlgPS512),
 		string(goidc.SigAlgHS256), string(goidc.SigAlgHS384), string(goidc.SigAlgHS512):
 		return goidc.KeyUsageSignature
-	case string(goidc.KeyEncAlgRSA15), string(goidc.KeyEncRSAOAEP), string(goidc.KeyEncRSAOAEP256):
-		return goidc.KeyUsageEncryption
 	default:
 		return ""
 	}

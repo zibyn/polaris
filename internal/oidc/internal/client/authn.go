@@ -1,22 +1,14 @@
 package client
 
 import (
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/rsa" //nolint:gosec
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"slices"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
-	"github.com/zibyn/polaris/internal/oidc/internal/dpop"
 	"github.com/zibyn/polaris/internal/oidc/internal/oidc"
 	"github.com/zibyn/polaris/internal/oidc/internal/timeutil"
 )
@@ -26,23 +18,13 @@ const (
 	formPostParamSecret        = "client_secret"
 	formPostParamAssertion     = "client_assertion"
 	formPostParamAssertionType = "client_assertion_type"
-
-	headerAttestion    = "OAuth-Client-Attestation"
-	headerAttestionPoP = "OAuth-Client-Attestation-PoP"
 )
-
-var allAsymmetricAlgs = []goidc.SignatureAlgorithm{
-	goidc.SigAlgRS256, goidc.SigAlgRS384, goidc.SigAlgRS512,
-	goidc.SigAlgES256, goidc.SigAlgES384, goidc.SigAlgES512,
-	goidc.SigAlgPS256, goidc.SigAlgPS384, goidc.SigAlgPS512,
-}
 
 type AuthnContext string
 
 const (
-	AuthnContextToken              AuthnContext = "token"
-	AuthnContextTokenIntrospection AuthnContext = "token_introspection"
-	AuthnContextTokenRevocation    AuthnContext = "token_revocation"
+	AuthnContextToken           AuthnContext = "token"
+	AuthnContextTokenRevocation AuthnContext = "token_revocation"
 )
 
 // ExtractID extracts a client ID from a authenticated request.
@@ -81,32 +63,6 @@ func ExtractID(ctx oidc.Context) (string, error) {
 		if _, ok := clientID.(string); !ok {
 			return "", goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
 				errors.New("the iss claim in the client assertion must be a string"))
-		}
-
-		ids = append(ids, clientID.(string))
-	}
-
-	if attestation, ok := ctx.Header(headerAttestion); ok {
-		parsed, err := jwt.ParseSigned(attestation, allAsymmetricAlgs)
-		if err != nil {
-			return "", goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				fmt.Errorf("could not parse attestation: %w", err))
-		}
-
-		var claims map[string]any
-		if err := parsed.UnsafeClaimsWithoutVerification(&claims); err != nil {
-			return "", goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client", err)
-		}
-
-		clientID, ok := claims[goidc.ClaimSubject]
-		if !ok {
-			return "", goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				errors.New("the sub claim is required in the client attestation"))
-		}
-
-		if _, ok := clientID.(string); !ok {
-			return "", goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				errors.New("the sub claim in the client attestation must be a string"))
 		}
 
 		ids = append(ids, clientID.(string))
@@ -181,10 +137,6 @@ func Authenticate(ctx oidc.Context, c *goidc.Client, authnCtx AuthnContext) erro
 		return authenticateSecretPost(ctx, c)
 	case goidc.AuthnMethodPrivateKeyJWT:
 		return authenticatePrivateKeyJWT(ctx, c, authnCtx)
-	case goidc.AuthnMethodSecretJWT:
-		return authenticateSecretJWT(ctx, c, authnCtx)
-	case goidc.AuthnMethodAttestationJWT:
-		return authenticateAttestationJWT(ctx, c, authnCtx)
 	default:
 		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
 			errors.New("the client's authentication method is not supported"))
@@ -288,41 +240,11 @@ func JWKMatchingHeader(ctx oidc.Context, c *goidc.Client, header jose.Header) (g
 	return jwk, nil
 }
 
-func authenticateSecretJWT(ctx oidc.Context, c *goidc.Client, authnCtx AuthnContext) error {
-	assertion, err := assertion(ctx)
-	if err != nil {
-		return err
-	}
-
-	sigAlgs := authnSigAlgs(c, authnCtx, ctx.AuthnMethodSecretJWTSigAlgs)
-	parsedAssertion, err := jwt.ParseSigned(assertion, sigAlgs)
-	if err != nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client", err)
-	}
-
-	claims := jwt.Claims{}
-	if err := parsedAssertion.Claims([]byte(c.Secret), &claims); err != nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client", err)
-	}
-
-	if c.SecretExpiresAt != 0 && timeutil.TimestampNow() >= c.SecretExpiresAt {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client", errors.New("client_secret is expired"))
-	}
-
-	if err := areClaimsValid(ctx, claims, c, authnCtx); err != nil {
-		return err
-	}
-
-	return nil
-}
-
 func authnSigAlgs(c *goidc.Client, authnCtx AuthnContext, algs []goidc.SignatureAlgorithm) []goidc.SignatureAlgorithm {
 	var clientAlg goidc.SignatureAlgorithm
 	switch authnCtx {
 	case AuthnContextToken:
 		clientAlg = c.TokenAuthnSigAlg
-	case AuthnContextTokenIntrospection:
-		clientAlg = c.TokenIntrospectionAuthnSigAlg
 	case AuthnContextTokenRevocation:
 		clientAlg = c.TokenRevocationAuthnSigAlg
 	}
@@ -380,280 +302,4 @@ func areClaimsValid(ctx oidc.Context, claims jwt.Claims, client *goidc.Client, _
 		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client", err)
 	}
 	return nil
-}
-
-func authenticateAttestationJWT(ctx oidc.Context, c *goidc.Client, authnCtx AuthnContext) error {
-	attestationValues := ctx.Request.Header[http.CanonicalHeaderKey(headerAttestion)]
-	if len(attestationValues) != 1 {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("there must be precisely one "+headerAttestion+" header"))
-	}
-	attestationJWS := attestationValues[0]
-
-	// Find the attestation issuer and verify the attestation JWT.
-	var issuerClaims struct {
-		Issuer string `json:"iss"`
-	}
-	// Parse with all asymmetric algorithms to extract the issuer claim.
-	parsedAttestation, err := jwt.ParseSigned(attestationJWS, allAsymmetricAlgs)
-	if err != nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			fmt.Errorf("could not parse attestation: %w", err))
-	}
-	if err := parsedAttestation.UnsafeClaimsWithoutVerification(&issuerClaims); err != nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client", err)
-	}
-
-	issuer, err := func() (goidc.AttestationIssuer, error) {
-		for _, issuer := range ctx.AuthnMethodAttestationJWTIssuers {
-			if issuer.Issuer == issuerClaims.Issuer {
-				return issuer, nil
-			}
-		}
-		return goidc.AttestationIssuer{}, goidc.WrapError(goidc.ErrorCodeInvalidClient,
-			"invalid client", errors.New("unknown attestation issuer"))
-	}()
-	if err != nil {
-		return err
-	}
-
-	var issuerJWKS goidc.JSONWebKeySet
-	if issuer.JWKSURI != "" {
-		// Fetch the issuer's JWKS and find the verification key.
-		resp, err := ctx.AuthnMethodAttestationJWTHTTPClient().Get(issuer.JWKSURI)
-		if err != nil {
-			return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				fmt.Errorf("could not fetch attestation issuer JWKS: %w", err))
-		}
-		defer resp.Body.Close() //nolint:errcheck
-
-		if resp.StatusCode != http.StatusOK {
-			return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				fmt.Errorf("fetching attestation issuer JWKS returned status %d", resp.StatusCode))
-		}
-
-		if resp.ContentLength > maxResponseByteSize {
-			return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				fmt.Errorf("attestation issuer JWKS exceeds max size of %d bytes", maxResponseByteSize))
-		}
-
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseByteSize+1)).Decode(&issuerJWKS); err != nil {
-			return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				fmt.Errorf("could not decode attestation issuer JWKS: %w", err))
-		}
-	} else {
-		jwks, err := issuer.JWKSFunc(ctx)
-		if err != nil {
-			return fmt.Errorf("could not fetch attestation issuer JWKS: %w", err)
-		}
-		issuerJWKS = jwks
-	}
-
-	// Re-parse with the issuer's allowed algorithms if configured.
-	var sigAlgs []goidc.SignatureAlgorithm
-	if len(issuer.SigAlgs) > 0 {
-		sigAlgs = issuer.SigAlgs
-	} else {
-		for _, jwk := range issuerJWKS.Keys {
-			if slices.Contains(allAsymmetricAlgs, goidc.SignatureAlgorithm(jwk.Algorithm)) {
-				sigAlgs = append(sigAlgs, goidc.SignatureAlgorithm(jwk.Algorithm))
-			}
-		}
-	}
-	parsedAttestation, err = jwt.ParseSigned(attestationJWS, sigAlgs)
-	if err != nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			fmt.Errorf("could not parse attestation: %w", err))
-	}
-
-	if len(parsedAttestation.Headers) != 1 {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("the client attestation must have exactly one JOSE header"))
-	}
-
-	if parsedAttestation.Headers[0].ExtraHeaders["typ"] != "oauth-client-attestation+jwt" {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("invalid client attestation type header"))
-	}
-
-	issuerJWK, err := func() (goidc.JSONWebKey, error) {
-		if parsedAttestation.Headers[0].KeyID != "" {
-			jwk, err := issuerJWKS.Key(parsedAttestation.Headers[0].KeyID)
-			if err != nil {
-				return goidc.JSONWebKey{}, goidc.WrapError(goidc.ErrorCodeInvalidClient,
-					"invalid client", fmt.Errorf("could not find attestation issuer key matching kid: %w", err))
-			}
-			return jwk, nil
-		}
-
-		jwk, err := issuerJWKS.KeyByAlg(parsedAttestation.Headers[0].Algorithm)
-		if err != nil {
-			return goidc.JSONWebKey{}, goidc.WrapError(goidc.ErrorCodeInvalidClient,
-				"invalid client", fmt.Errorf("could not find attestation issuer key matching alg: %w", err))
-		}
-		return jwk, nil
-	}()
-	if err != nil {
-		return err
-	}
-
-	if !issuerJWK.IsPublic() {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client", errors.New("the attestation issuer key must be public"))
-	}
-
-	// Verify the attestation JWT signature and extract claims.
-	var attestationClaims jwt.Claims
-	var cnfClaims struct {
-		Confirmation struct {
-			JWK goidc.JSONWebKey `json:"jwk"`
-		} `json:"cnf"`
-	}
-	if err := parsedAttestation.Claims(issuerJWK.Key, &attestationClaims, &cnfClaims); err != nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			fmt.Errorf("could not verify attestation signature: %w", err))
-	}
-
-	// Validate attestation claims.
-	if attestationClaims.Expiry == nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("the exp claim is required in the client attestation"))
-	}
-
-	secsToExpiry := int(attestationClaims.Expiry.Time().Sub(timeutil.Now()).Seconds())
-	if secsToExpiry > ctx.JWTLifetimeSecs {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("the client attestation lifetime exceeds the allowed maximum"))
-	}
-
-	if attestationClaims.Subject != c.ID {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("the attestation sub claim does not match the client ID"))
-	}
-
-	if err := attestationClaims.ValidateWithLeeway(jwt.Expected{
-		Issuer: issuer.Issuer,
-	}, time.Duration(ctx.JWTLeewayTimeSecs)*time.Second); err != nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client", err)
-	}
-
-	// Validate the confirmation key.
-	cnfJWK := cnfClaims.Confirmation.JWK
-	if !cnfJWK.Valid() || !cnfJWK.IsPublic() {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("the attestation cnf.jwk must be a valid public key"))
-	}
-
-	// Validate the PoP JWT.
-	popValues := ctx.Request.Header[http.CanonicalHeaderKey(headerAttestionPoP)]
-	if len(popValues) == 0 {
-		// [Draft §5.2]: the DPoP proof can replace the attestation PoP when
-		// no OAuth-Client-Attestation-PoP header is present. This is only
-		// allowed at endpoints where the DPoP proof is always fully validated
-		// downstream (token endpoint).
-		if !ctx.DPoPEnabled || authnCtx != AuthnContextToken {
-			return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				errors.New(headerAttestionPoP+" header is missing"))
-		}
-
-		dpopJWT, ok := dpop.JWT(ctx)
-		if !ok {
-			return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				errors.New(headerAttestionPoP+" or DPoP header is required"))
-		}
-
-		// Only verify the key match here. The full DPoP validation
-		// (signature, claims, jti) is handled by the existing DPoP flow
-		// to avoid consuming the jti twice.
-		parsedDPoP, err := jwt.ParseSigned(dpopJWT, ctx.DPoPSigAlgs)
-		if err != nil {
-			return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				fmt.Errorf("could not parse DPoP proof: %w", err))
-		}
-
-		if len(parsedDPoP.Headers) == 0 || parsedDPoP.Headers[0].JSONWebKey == nil {
-			return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				errors.New("the DPoP key is missing"))
-		}
-
-		if !comparePublicKeys(parsedDPoP.Headers[0].JSONWebKey.Key, cnfJWK.Key) {
-			return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-				errors.New("the DPoP key does not match the attestation confirmation jwk"))
-		}
-
-		return nil
-	}
-
-	if len(popValues) != 1 {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("there must be precisely one "+headerAttestionPoP+" header"))
-	}
-	attestationPopJWS := popValues[0]
-
-	parsedPoP, err := jwt.ParseSigned(attestationPopJWS, allAsymmetricAlgs)
-	if err != nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			fmt.Errorf("could not parse attestation PoP: %w", err))
-	}
-
-	if len(parsedPoP.Headers) != 1 {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("the attestation PoP must have exactly one JOSE header"))
-	}
-
-	if parsedPoP.Headers[0].ExtraHeaders["typ"] != "oauth-client-attestation-pop+jwt" {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("invalid attestation PoP type header"))
-	}
-
-	var popClaims jwt.Claims
-	if err := parsedPoP.Claims(cnfJWK.Key, &popClaims); err != nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			fmt.Errorf("could not verify attestation PoP signature: %w", err))
-	}
-
-	if popClaims.Expiry == nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("the exp claim is required in the attestation PoP"))
-	}
-
-	if popClaims.IssuedAt == nil || int(timeutil.Now().Sub(popClaims.IssuedAt.Time()).Seconds()) > ctx.JWTLifetimeSecs {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("the attestation PoP issuance time is invalid"))
-	}
-
-	if popClaims.ID == "" {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client",
-			errors.New("the jti claim is required in the attestation PoP"))
-	}
-
-	if err := ctx.ConsumeJTI(popClaims.ID); err != nil && !errors.Is(err, goidc.ErrNotFound) {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client", err)
-	}
-
-	if err := popClaims.ValidateWithLeeway(jwt.Expected{
-		Issuer:      c.ID,
-		AnyAudience: []string{ctx.Issuer()},
-	}, time.Duration(ctx.JWTLeewayTimeSecs)*time.Second); err != nil {
-		return goidc.WrapError(goidc.ErrorCodeInvalidClient, "invalid client", err)
-	}
-
-	return nil
-}
-
-func comparePublicKeys(k1 any, k2 any) bool {
-	key2, ok := k2.(crypto.PublicKey)
-	if !ok {
-		return false
-	}
-
-	switch key1 := k1.(type) {
-	case ed25519.PublicKey:
-		return key1.Equal(key2)
-	case *ecdsa.PublicKey:
-		return key1.Equal(key2)
-	case *rsa.PublicKey:
-		return key1.Equal(key2)
-	default:
-		return false
-	}
 }

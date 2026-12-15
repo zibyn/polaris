@@ -14,7 +14,6 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 	"github.com/zibyn/polaris/internal/oidc/internal/joseutil"
-	"github.com/zibyn/polaris/internal/oidc/internal/strutil"
 )
 
 type Context struct {
@@ -73,15 +72,7 @@ func (ctx Context) TokenAuthnSigAlgs() []goidc.SignatureAlgorithm {
 		sigAlgs = append(sigAlgs, ctx.AuthnMethodPrivateKeyJWTSigAlgs...)
 	}
 
-	if slices.Contains(ctx.AuthnMethods, goidc.AuthnMethodSecretJWT) {
-		sigAlgs = append(sigAlgs, ctx.AuthnMethodSecretJWTSigAlgs...)
-	}
-
 	return sigAlgs
-}
-
-func (ctx Context) TokenIntrospectionIsClientAllowed(c *goidc.Client, info goidc.TokenInfo) bool {
-	return ctx.TokenIntrospectionIsClientAllowedFunc(ctx, c, info)
 }
 
 func (ctx Context) TokenRevocationIsClientAllowed(c *goidc.Client) bool {
@@ -149,14 +140,6 @@ func (ctx Context) LogoutPolicy(id string) goidc.LogoutPolicy {
 	}
 }
 
-func (ctx Context) RARValidateDetail(detail goidc.AuthDetail) error {
-	return ctx.RARValidateDetailFunc(ctx, detail)
-}
-
-func (ctx Context) RARCompareAuthDetails(requested, granted []goidc.AuthDetail) error {
-	return ctx.RARCompareDetailsFunc(ctx, requested, granted)
-}
-
 func (ctx Context) HandleDefaultPostLogout(session *goidc.LogoutSession) error {
 	return ctx.HandleDefaultPostLogoutFunc(ctx.Response, ctx.Request, session)
 }
@@ -181,20 +164,8 @@ func (ctx Context) AuthCode() string {
 	return ctx.AuthCodeFunc(ctx)
 }
 
-func (ctx Context) OpaqueTokenValue(grant *goidc.Grant) string {
-	return ctx.OpaqueTokenFunc(ctx, grant)
-}
-
 func (ctx Context) SaveGrant(grant *goidc.Grant) error {
 	return ctx.GrantManager.SaveGrant(ctx, grant)
-}
-
-func (ctx Context) SaveOpaqueToken(token *goidc.Token) error {
-	return ctx.OpaqueTokenManager.SaveToken(ctx, token)
-}
-
-func (ctx Context) OpaqueToken(id string) (*goidc.Token, error) {
-	return ctx.OpaqueTokenManager.Token(ctx, id)
 }
 
 func (ctx Context) SaveLogoutSession(session *goidc.LogoutSession) error {
@@ -207,19 +178,6 @@ func (ctx Context) LogoutSession(id string) (*goidc.LogoutSession, error) {
 
 func (ctx Context) BaseURL() string {
 	return ctx.Issuer() + ctx.EndpointPrefix
-}
-
-func (ctx Context) BearerToken() (string, bool) {
-	token, tokenType, ok := ctx.AuthorizationToken()
-	if !ok {
-		return "", false
-	}
-
-	if tokenType != goidc.TokenTypeBearer {
-		return "", false
-	}
-
-	return token, true
 }
 
 func (ctx Context) AuthorizationToken() (token string, tokenType goidc.TokenType, ok bool) {
@@ -343,10 +301,6 @@ func (ctx Context) RefreshGrantByRefreshToken(tkn string) (*goidc.Grant, error) 
 	return ctx.RefreshTokenManager.GrantByRefreshToken(ctx, tkn)
 }
 
-func (ctx Context) RefreshTokenShouldIssue(c *goidc.Client, grant *goidc.Grant) bool {
-	return ctx.RefreshTokenShouldIssueFunc(ctx, c, grant)
-}
-
 func (ctx Context) RefreshToken() string {
 	return ctx.RefreshTokenFunc(ctx)
 }
@@ -385,15 +339,6 @@ func (ctx Context) HTTPClient() *http.Client {
 
 func (ctx Context) PairwiseSubject(sub string, c *goidc.Client) string {
 	return ctx.PairwiseSubjectFunc(ctx, sub, c)
-}
-
-func (ctx Context) ClientSecret() string {
-	// Client secret must be at least 64 characters, so that it can be also
-	// used for symmetric encryption during, for instance, authentication with
-	// client_secret_jwt.
-	// For client_secret_jwt, the highest algorithm accepted in this implementation
-	// is HS512 which requires a key of at least 512 bits (64 characters).
-	return strutil.Random(64)
 }
 
 //---------------------------------------- context.Context ----------------------------------------//
@@ -485,32 +430,9 @@ func (ctx Context) Sign(claims any, alg goidc.SignatureAlgorithm, opts *jose.Sig
 		return joseutil.Unsigned(claims, opts), nil
 	}
 
-	if ctx.SignerFunc == nil {
-		jwk, err := ctx.JWKByAlg(alg)
-		if err != nil {
-			return "", fmt.Errorf("could not load the signing jwk: %w", err)
-		}
-		return joseutil.Sign(claims, jose.SigningKey{Algorithm: alg, Key: jwk}, opts)
-	}
-
-	keyID, key, err := ctx.SignerFunc(ctx, alg)
+	jwk, err := ctx.JWKByAlg(alg)
 	if err != nil {
-		return "", fmt.Errorf("could not load the signer: %w", err)
+		return "", fmt.Errorf("could not load the signing jwk: %w", err)
 	}
-
-	return joseutil.Sign(claims, jose.SigningKey{
-		Algorithm: alg,
-		Key: joseutil.OpaqueSigner{
-			ID:        keyID,
-			Algorithm: alg,
-			Signer:    key,
-		},
-	}, opts)
-}
-
-func (ctx Context) AuthnMethodAttestationJWTHTTPClient() *http.Client {
-	if ctx.AuthnMethodAttestationJWTHTTPClientFunc == nil {
-		return ctx.HTTPClient()
-	}
-	return ctx.AuthnMethodAttestationJWTHTTPClientFunc(ctx)
+	return joseutil.Sign(claims, jose.SigningKey{Algorithm: alg, Key: jwk}, opts)
 }

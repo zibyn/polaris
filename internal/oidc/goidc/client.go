@@ -35,32 +35,24 @@ type ClientMeta struct {
 	JWKSURI           string          `json:"jwks_uri,omitempty"`
 	JWKS              *JSONWebKeySet  `json:"jwks,omitempty"`
 	// ScopeIDs contains the scopes available to the client separated by spaces.
-	ScopeIDs                      string                     `json:"scope,omitempty"`
-	SubIdentifierType             SubIdentifierType          `json:"subject_type,omitempty"`
-	SectorIdentifierURI           string                     `json:"sector_identifier_uri,omitempty"`
-	IDTokenSigAlg                 SignatureAlgorithm         `json:"id_token_signed_response_alg,omitempty"`
-	IDTokenKeyEncAlg              KeyEncryptionAlgorithm     `json:"id_token_encrypted_response_alg,omitempty"`
-	IDTokenContentEncAlg          ContentEncryptionAlgorithm `json:"id_token_encrypted_response_enc,omitempty"`
-	UserInfoSigAlg                SignatureAlgorithm         `json:"userinfo_signed_response_alg,omitempty"`
-	UserInfoKeyEncAlg             KeyEncryptionAlgorithm     `json:"userinfo_encrypted_response_alg,omitempty"`
-	UserInfoContentEncAlg         ContentEncryptionAlgorithm `json:"userinfo_encrypted_response_enc,omitempty"`
-	TokenAuthnMethod              AuthnMethod                `json:"token_endpoint_auth_method"`
-	TokenAuthnSigAlg              SignatureAlgorithm         `json:"token_endpoint_auth_signing_alg,omitempty"`
-	TokenIntrospectionAuthnMethod AuthnMethod                `json:"introspection_endpoint_auth_method,omitempty"`
-	TokenIntrospectionAuthnSigAlg SignatureAlgorithm         `json:"introspection_endpoint_auth_signing_alg,omitempty"`
-	TokenRevocationAuthnMethod    AuthnMethod                `json:"revocation_endpoint_auth_method,omitempty"`
-	TokenRevocationAuthnSigAlg    SignatureAlgorithm         `json:"revocation_endpoint_auth_signing_alg,omitempty"`
-	DPoPTokenBindingRequired      bool                       `json:"dpop_bound_access_tokens,omitempty"`
-	AuthDetailTypes               []AuthDetailType           `json:"authorization_details_types,omitempty"`
-	DefaultMaxAgeSecs             *int                       `json:"default_max_age,omitempty"`
-	DefaultACRValues              string                     `json:"default_acr_values,omitempty"`
-	OrganizationName              string                     `json:"organization_name,omitempty"`
-	PostLogoutRedirectURIs        []string                   `json:"post_logout_redirect_uris,omitempty"`
-	DisplayName                   string                     `json:"display_name,omitempty"`
-	Description                   string                     `json:"description,omitempty"`
-	Keywords                      []string                   `json:"keywords,omitempty"`
-	InformationURI                string                     `json:"information_uri,omitempty"`
-	OrganizationURI               string                     `json:"organization_uri,omitempty"`
+	ScopeIDs                   string             `json:"scope,omitempty"`
+	SubIdentifierType          SubIdentifierType  `json:"subject_type,omitempty"`
+	SectorIdentifierURI        string             `json:"sector_identifier_uri,omitempty"`
+	IDTokenSigAlg              SignatureAlgorithm `json:"id_token_signed_response_alg,omitempty"`
+	UserInfoSigAlg             SignatureAlgorithm `json:"userinfo_signed_response_alg,omitempty"`
+	TokenAuthnMethod           AuthnMethod        `json:"token_endpoint_auth_method"`
+	TokenAuthnSigAlg           SignatureAlgorithm `json:"token_endpoint_auth_signing_alg,omitempty"`
+	TokenRevocationAuthnMethod AuthnMethod        `json:"revocation_endpoint_auth_method,omitempty"`
+	TokenRevocationAuthnSigAlg SignatureAlgorithm `json:"revocation_endpoint_auth_signing_alg,omitempty"`
+	DefaultMaxAgeSecs          *int               `json:"default_max_age,omitempty"`
+	DefaultACRValues           string             `json:"default_acr_values,omitempty"`
+	OrganizationName           string             `json:"organization_name,omitempty"`
+	PostLogoutRedirectURIs     []string           `json:"post_logout_redirect_uris,omitempty"`
+	DisplayName                string             `json:"display_name,omitempty"`
+	Description                string             `json:"description,omitempty"`
+	Keywords                   []string           `json:"keywords,omitempty"`
+	InformationURI             string             `json:"information_uri,omitempty"`
+	OrganizationURI            string             `json:"organization_uri,omitempty"`
 	// CustomAttributes holds any additional dynamic attributes a client may
 	// provide during registration.
 	// These attributes allow clients to extend their metadata beyond the

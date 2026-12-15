@@ -30,29 +30,6 @@ func TestContainsOpenID(t *testing.T) {
 	}
 }
 
-func TestContainsOfflineAccess(t *testing.T) {
-	tests := []struct {
-		name   string
-		scopes string
-		want   bool
-	}{
-		{name: "contains offline_access", scopes: "openid offline_access", want: true},
-		{name: "missing offline_access", scopes: "openid profile", want: false},
-		{name: "offline access as substring does not count", scopes: "offline_access_token", want: false},
-		{name: "extra whitespace is ignored", scopes: "  offline_access   profile  ", want: true},
-		{name: "empty", scopes: "", want: false},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got := strutil.ContainsOfflineAccess(test.scopes)
-			if got != test.want {
-				t.Fatalf("ContainsOfflineAccess(%q) = %v, want %v", test.scopes, got, test.want)
-			}
-		})
-	}
-}
-
 func TestRandom(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -81,70 +58,6 @@ func TestRandom(t *testing.T) {
 			t.Fatalf("Random(32) produced the same value twice: %q", first)
 		}
 	})
-}
-
-func TestNormalizeURL(t *testing.T) {
-	tests := []struct {
-		name    string
-		url     string
-		want    string
-		wantErr bool
-	}{
-		{name: "keeps normalized http url", url: "http://example.com", want: "http://example.com"},
-		{name: "keeps path", url: "http://example.com/test", want: "http://example.com/test"},
-		{name: "removes trailing slash from path", url: "http://example.com/test/", want: "http://example.com/test"},
-		{name: "removes root trailing slash", url: "http://example.com/", want: "http://example.com"},
-		{name: "trims dangling colon", url: "http://example.com:/", want: "http://example.com"},
-		{name: "removes default http port", url: "http://example.com:80/", want: "http://example.com"},
-		{name: "removes default https port", url: "https://example.com:443", want: "https://example.com"},
-		{name: "keeps non default port", url: "https://example.com:8443", want: "https://example.com:8443"},
-		{name: "lowercases scheme and host", url: "HTTPS://EXAMPLE.COM/Path", want: "https://example.com/Path"},
-		{name: "removes query and fragment", url: "https://example.com/callback?code=123#frag", want: "https://example.com/callback"},
-		{name: "invalid url", url: "://bad url", wantErr: true},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got, err := strutil.NormalizeURL(test.url)
-			if test.wantErr {
-				if err == nil {
-					t.Fatalf("expected error for %q", test.url)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if got != test.want {
-				t.Fatalf("NormalizeURL(%q) = %q, want %q", test.url, got, test.want)
-			}
-		})
-	}
-}
-
-func TestIsURL(t *testing.T) {
-	tests := []struct {
-		name  string
-		value string
-		want  bool
-	}{
-		{name: "https url", value: "https://example.com", want: true},
-		{name: "url with path", value: "https://example.com/callback", want: true},
-		{name: "missing scheme", value: "example.com/callback", want: false},
-		{name: "missing host", value: "https:///callback", want: false},
-		{name: "plain text", value: "client-id", want: false},
-		{name: "invalid url", value: "https://exa mple.com", want: false},
-		{name: "urn is not url", value: "urn:example:client", want: false},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got := strutil.IsURL(test.value)
-			if got != test.want {
-				t.Fatalf("IsURL(%q) = %v, want %v", test.value, got, test.want)
-			}
-		})
-	}
 }
 
 func TestURLWithQueryParams(t *testing.T) {

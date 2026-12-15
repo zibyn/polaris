@@ -3,7 +3,6 @@ package authorize
 import (
 	"errors"
 	"fmt"
-	"net/http"
 
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 	"github.com/zibyn/polaris/internal/oidc/internal/oidc"
@@ -37,16 +36,10 @@ func redirectResponse(ctx oidc.Context, c *goidc.Client, params goidc.Authorizat
 		redirectParams.issuer = ctx.Issuer()
 	}
 
-	// [OAuth 2.0 Multiple Response Type Encoding Practices §5] Find the response mode based on the response type.
-	responseMode := func() goidc.ResponseMode {
-		if params.ResponseMode == "" {
-			if params.ResponseType.IsImplicit() {
-				return goidc.ResponseModeFragment
-			}
-			return goidc.ResponseModeQuery
-		}
-		return params.ResponseMode
-	}()
+	responseMode := params.ResponseMode
+	if responseMode == "" {
+		responseMode = goidc.ResponseModeQuery
+	}
 	redirectParamsMap := redirectParams.parameters()
 	switch responseMode {
 	case goidc.ResponseModeFragment:
@@ -56,10 +49,6 @@ func redirectResponse(ctx oidc.Context, c *goidc.Client, params goidc.Authorizat
 		redirectParamsMap["redirect_uri"] = params.RedirectURI
 		if err := ctx.WriteHTML(formPostResponseTemplate, redirectParamsMap); err != nil {
 			return fmt.Errorf("could not render the html for the form_post response mode: %w", err)
-		}
-	case goidc.ResponseModeJSON:
-		if err := ctx.Write(redirectParamsMap, http.StatusOK); err != nil {
-			return fmt.Errorf("could not write the json response: %w", err)
 		}
 	default:
 		redirectURL := strutil.URLWithQueryParams(params.RedirectURI, redirectParamsMap)

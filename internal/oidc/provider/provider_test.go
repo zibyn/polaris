@@ -10,198 +10,135 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 	"github.com/zibyn/polaris/internal/oidc/internal/oidc"
-	"github.com/zibyn/polaris/internal/oidc/internal/oidctest"
 	"github.com/zibyn/polaris/internal/oidc/internal/storage"
-	"github.com/zibyn/polaris/internal/oidc/internal/timeutil"
 )
+
+func baseConfig() Config {
+	manager := storage.NewManager(100)
+	return Config{
+		Issuer:              "https://example.com",
+		JWKS:                func(context.Context) (goidc.JSONWebKeySet, error) { return goidc.JSONWebKeySet{}, nil },
+		IDTokenAlgs:         []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
+		GrantManager:        manager,
+		ClientManager:       manager,
+		AuthManager:         manager,
+		RefreshTokenManager: manager,
+		LogoutManager:       manager,
+	}
+}
 
 func TestNew(t *testing.T) {
 	issuer := "https://example.com"
-	var jwksFunc goidc.JWKSFunc = func(ctx context.Context) (goidc.JSONWebKeySet, error) {
-		return goidc.JSONWebKeySet{}, nil
-	}
 
-	tests := []struct {
-		name    string
-		setup   func() (Config, []Option)
-		want    oidc.Configuration
-		ignores []string
-	}{
-		{
-			name: "default",
-			setup: func() (Config, []Option) {
-				return Config{
-					Issuer:      issuer,
-					JWKS:        jwksFunc,
-					IDTokenAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
-				}, nil
-			},
-			want: oidc.Configuration{
-				Host:                     issuer,
-				Scopes:                   []goidc.Scope{goidc.ScopeOpenID},
-				ClaimTypes:               []goidc.ClaimType{goidc.ClaimTypeNormal},
-				SubIdentifierTypeDefault: goidc.SubIdentifierPublic,
-				SubIdentifierTypes:       []goidc.SubIdentifierType{goidc.SubIdentifierPublic},
-				JWKSEndpoint:             defaultEndpointJSONWebKeySet,
-				TokenEndpoint:            defaultEndpointToken,
-				AuthorizationEndpoint:    defaultEndpointAuthorize,
-				UserInfoEndpoint:         defaultEndpointUserInfo,
-				AuthnMethods:             []goidc.AuthnMethod{goidc.AuthnMethodSecretPost},
-				IDTokenDefaultSigAlg:     goidc.SigAlgRS256,
-				IDTokenSigAlgs:           []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
-				IDTokenLifetimeSecs:      defaultIDTokenLifetimeSecs,
-				JWTLifetimeSecs:          defaultJWTLifetimeSecs,
-			},
-			ignores: []string{
-				"GrantManager",
-				"OpaqueTokenManager",
-				"JWKSFunc",
-				"AuthSessionIDFunc",
-				"GrantIDFunc",
-				"JWTIDFunc",
-				"OpaqueTokenFunc",
-				"RefreshTokenFunc",
-				"HTTPClientFunc",
-				"ConsumeJTIFunc",
-				"TokenIntrospectionIsClientAllowedFunc",
-				"TokenRevocationIsClientAllowedFunc",
-				"HandleErrorFunc",
-				"RARValidateDetailFunc",
-				"RefreshTokenShouldIssueFunc",
-				"HandleGrantFunc",
-				"HandleTokenFunc",
-				"IDTokenClaimsFunc",
-				"UserInfoClaimsFunc",
-				"TokenClaimsFunc",
-				"PairwiseSubjectFunc",
-				"TokenOptionsFunc",
-				"VerifyClientSecretFunc",
-			},
-		},
-		{
-			name: "with options",
-			setup: func() (Config, []Option) {
-				manager := storage.NewManager(100)
-				return Config{
-					Issuer:      issuer,
-					JWKS:        jwksFunc,
-					IDTokenAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
-				}, []Option{
-					WithAuthCodeGrant(AuthCodeGrantConfig{
-						Manager: manager,
-						ResponseTypes: []goidc.ResponseType{goidc.ResponseTypeCode, goidc.ResponseTypeToken,
-							goidc.ResponseTypeIDToken, goidc.ResponseTypeIDTokenAndToken, goidc.ResponseTypeCodeAndIDToken,
-							goidc.ResponseTypeCodeAndToken, goidc.ResponseTypeCodeAndIDTokenAndToken},
-					},
-						WithFormPostResponseMode(),
-					),
-					WithPrivateKeyJWTAuthn(goidc.SigAlgRS256),
-					WithSecretJWTAuthn(goidc.SigAlgHS256),
-					WithTokenIntrospection(nil),
-					WithTokenRevocation(nil),
-					WithUserInfoSignatureAlgs(goidc.SigAlgPS256),
-					WithUserInfoEncryption(
-						[]goidc.KeyEncryptionAlgorithm{goidc.KeyEncRSAOAEP},
-						[]goidc.ContentEncryptionAlgorithm{goidc.ContentEncAlgA128CBCHS256},
-					),
-				}
-			},
-			want: oidc.Configuration{
-				Host:                     issuer,
-				Scopes:                   []goidc.Scope{goidc.ScopeOpenID},
-				AuthTimeoutSecs:          defaultAuthnSessionTimeoutSecs,
-				ClaimTypes:               []goidc.ClaimType{goidc.ClaimTypeNormal},
-				SubIdentifierTypeDefault: goidc.SubIdentifierPublic,
-				SubIdentifierTypes:       []goidc.SubIdentifierType{goidc.SubIdentifierPublic},
-				JWKSEndpoint:             defaultEndpointJSONWebKeySet,
-				TokenEndpoint:            defaultEndpointToken,
-				AuthorizationEndpoint:    defaultEndpointAuthorize,
-				UserInfoEndpoint:         defaultEndpointUserInfo,
-				UserInfoDefaultSigAlg:    goidc.SigAlgPS256,
-				UserInfoSigAlgs:          []goidc.SignatureAlgorithm{goidc.SigAlgPS256},
-				IDTokenDefaultSigAlg:     goidc.SigAlgRS256,
-				IDTokenSigAlgs:           []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
-				IDTokenLifetimeSecs:      defaultIDTokenLifetimeSecs,
-				JWTLifetimeSecs:          defaultJWTLifetimeSecs,
-				GrantTypes: []goidc.GrantType{
-					goidc.GrantAuthorizationCode,
-					goidc.GrantImplicit,
-				},
-				ResponseTypes: []goidc.ResponseType{
-					goidc.ResponseTypeCode,
-					goidc.ResponseTypeToken,
-					goidc.ResponseTypeIDToken,
-					goidc.ResponseTypeIDTokenAndToken,
-					goidc.ResponseTypeCodeAndIDToken,
-					goidc.ResponseTypeCodeAndToken,
-					goidc.ResponseTypeCodeAndIDTokenAndToken,
-				},
-				AuthnMethods:                    []goidc.AuthnMethod{goidc.AuthnMethodPrivateKeyJWT, goidc.AuthnMethodSecretJWT},
-				AuthnMethodPrivateKeyJWTSigAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
-				AuthnMethodSecretJWTSigAlgs:     []goidc.SignatureAlgorithm{goidc.SigAlgHS256},
-				ResponseModes: []goidc.ResponseMode{
-					goidc.ResponseModeQuery,
-					goidc.ResponseModeFragment,
-					goidc.ResponseModeFormPost,
-				},
-				TokenIntrospectionEnabled:  true,
-				TokenIntrospectionEndpoint: defaultEndpointTokenIntrospection,
-				TokenRevocationEnabled:     true,
-				TokenRevocationEndpoint:    defaultEndpointTokenRevocation,
-				UserInfoEncEnabled:         true,
-				UserInfoKeyEncAlgs:         []goidc.KeyEncryptionAlgorithm{goidc.KeyEncRSAOAEP},
-				UserInfoContentEncAlgs:     []goidc.ContentEncryptionAlgorithm{goidc.ContentEncAlgA128CBCHS256},
-				AuthCodeLifetimeSecs:       60,
-			},
-			ignores: []string{
-				"AuthManager",
-				"AuthCodeFunc",
-				"AuthSessionIDFunc",
-				"GrantManager",
-				"OpaqueTokenManager",
-				"GrantIDFunc",
-				"JWTIDFunc",
-				"OpaqueTokenFunc",
-				"RefreshTokenFunc",
-				"HTTPClientFunc",
-				"JWKSFunc",
-				"ConsumeJTIFunc",
-				"TokenIntrospectionIsClientAllowedFunc",
-				"TokenRevocationIsClientAllowedFunc",
-				"HandleErrorFunc",
-				"RARValidateDetailFunc",
-				"RefreshTokenShouldIssueFunc",
-				"HandleGrantFunc",
-				"HandleTokenFunc",
-				"IDTokenClaimsFunc",
-				"UserInfoClaimsFunc",
-				"TokenClaimsFunc",
-				"PairwiseSubjectFunc",
-				"TokenOptionsFunc",
-				"VerifyClientSecretFunc",
-			},
-		},
-	}
+	t.Run("defaults", func(t *testing.T) {
+		cfg := baseConfig()
+		op, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			cfg, opts := test.setup()
+		want := oidc.Configuration{
+			Host:                     issuer,
+			Scopes:                   []goidc.Scope{goidc.ScopeOpenID},
+			ClaimTypes:               []goidc.ClaimType{goidc.ClaimTypeNormal},
+			SubIdentifierTypeDefault: goidc.SubIdentifierPublic,
+			SubIdentifierTypes:       []goidc.SubIdentifierType{goidc.SubIdentifierPublic},
+			JWKSEndpoint:             defaultEndpointJSONWebKeySet,
+			TokenEndpoint:            defaultEndpointToken,
+			AuthorizationEndpoint:    defaultEndpointAuthorize,
+			UserInfoEndpoint:         defaultEndpointUserInfo,
+			AuthnMethods:             []goidc.AuthnMethod{goidc.AuthnMethodSecretPost},
+			IDTokenDefaultSigAlg:     goidc.SigAlgRS256,
+			IDTokenSigAlgs:           []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
+			IDTokenLifetimeSecs:      defaultIDTokenLifetimeSecs,
+			JWTLifetimeSecs:          defaultJWTLifetimeSecs,
+			GrantTypes:               []goidc.GrantType{goidc.GrantAuthorizationCode, goidc.GrantRefreshToken},
+			ResponseTypes:            []goidc.ResponseType{goidc.ResponseTypeCode},
+			ResponseModes:            []goidc.ResponseMode{goidc.ResponseModeQuery, goidc.ResponseModeFragment},
+			LogoutEnabled:            true,
+			LogoutEndpoint:           defaultEndpointEndSession,
+			LogoutSessionTimeoutSecs: defaultLogoutSessionTimeoutSecs,
+			AuthTimeoutSecs:          defaultAuthnSessionTimeoutSecs,
+			AuthCodeLifetimeSecs:     defaultAuthorizationCodeLifetimeSecs,
+		}
+		if diff := cmp.Diff(
+			op.config,
+			want,
+			cmpopts.IgnoreFields(oidc.Configuration{}, "GrantManager", "ClientManager", "AuthManager", "RefreshTokenManager", "LogoutManager",
+				"JWKSFunc", "AuthSessionIDFunc", "AuthCodeFunc", "LogoutSessionIDFunc", "GrantIDFunc", "JWTIDFunc", "RefreshTokenFunc", "HTTPClientFunc", "ConsumeJTIFunc",
+				"TokenRevocationIsClientAllowedFunc", "HandleErrorFunc", "HandleGrantFunc", "HandleTokenFunc", "IDTokenClaimsFunc",
+				"UserInfoClaimsFunc", "TokenClaimsFunc", "PairwiseSubjectFunc", "TokenOptionsFunc", "VerifyClientSecretFunc",
+				"HandleDefaultPostLogoutFunc"),
+			cmpopts.IgnoreFields(goidc.Scope{}, "Matches"),
+		); diff != "" {
+			t.Error(diff)
+		}
+	})
 
-			op, err := New(cfg, opts...)
-			if err != nil {
-				t.Fatal(err)
-			}
+	t.Run("full config", func(t *testing.T) {
+		cfg := baseConfig()
+		cfg.Scopes = []goidc.Scope{goidc.ScopeOpenID, goidc.ScopeEmail}
+		cfg.Claims = []string{goidc.ClaimEmail}
+		cfg.ACRs = []goidc.ACR{"0"}
+		cfg.DisplayValues = []goidc.DisplayValue{goidc.DisplayValuePage}
+		cfg.SubjectIdentifierTypes = []goidc.SubIdentifierType{goidc.SubIdentifierPublic, goidc.SubIdentifierPairwise}
+		cfg.PairwiseSubjectFunc = func(_ context.Context, sub string, _ *goidc.Client) string { return "pairwise-" + sub }
+		cfg.AuthnMethods = []goidc.AuthnMethod{goidc.AuthnMethodNone, goidc.AuthnMethodSecretBasic, goidc.AuthnMethodSecretPost, goidc.AuthnMethodPrivateKeyJWT}
+		cfg.PrivateKeyJWTSigAlgs = []goidc.SignatureAlgorithm{goidc.SigAlgRS256, goidc.SigAlgES256}
+		cfg.PKCEChallengeMethods = []goidc.CodeChallengeMethod{goidc.CodeChallengeMethodSHA256}
+		cfg.PKCERequired = true
+		cfg.IssuerResponseParam = true
+		cfg.ClaimsParameter = true
+		cfg.FormPostResponseMode = true
+		cfg.AuthorizationChallengeEndpoint = "/challenge"
+		cfg.ClientCredentialsGrant = true
+		cfg.RefreshTokenRotation = true
+		cfg.TokenRevocation = true
+		cfg.UserInfoSignatureAlgs = []goidc.SignatureAlgorithm{goidc.SigAlgPS256, goidc.SigAlgNone}
+		cfg.BackChannelLogout = true
 
-			if diff := cmp.Diff(
-				op.config,
-				test.want,
-				cmpopts.IgnoreFields(oidc.Configuration{}, test.ignores...),
-				cmpopts.IgnoreFields(goidc.Scope{}, "Matches"),
-			); diff != "" {
-				t.Error(diff)
-			}
-		})
-	}
+		op, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := op.config
+		if !c.PKCEEnabled || c.PKCEDefaultChallengeMethod != goidc.CodeChallengeMethodSHA256 || !c.PKCERequired {
+			t.Errorf("PKCE config = %+v", c)
+		}
+		if c.UserInfoDefaultSigAlg != goidc.SigAlgPS256 {
+			t.Errorf("UserInfoDefaultSigAlg = %s, want PS256", c.UserInfoDefaultSigAlg)
+		}
+		if c.SubIdentifierTypeDefault != goidc.SubIdentifierPublic {
+			t.Errorf("SubIdentifierTypeDefault = %s", c.SubIdentifierTypeDefault)
+		}
+		if !c.IssuerRespParamEnabled || !c.ClaimsParamEnabled || !c.TokenRevocationEnabled || !c.RefreshTokenRotationEnabled {
+			t.Errorf("feature flags not copied: %+v", c)
+		}
+		if !c.BackChannelLogoutEnabled || c.AuthorizationChallengeEndpoint != "/challenge" {
+			t.Errorf("discovery features not copied: %+v", c)
+		}
+		if len(c.GrantTypes) != 3 || c.GrantTypes[2] != goidc.GrantClientCredentials {
+			t.Errorf("GrantTypes = %v", c.GrantTypes)
+		}
+		if len(c.ResponseModes) != 3 || c.ResponseModes[2] != goidc.ResponseModeFormPost {
+			t.Errorf("ResponseModes = %v", c.ResponseModes)
+		}
+		if c.TokenRevocationIsClientAllowedFunc == nil {
+			t.Error("TokenRevocationIsClientAllowedFunc is nil")
+		}
+	})
+
+	t.Run("openid scope appended", func(t *testing.T) {
+		cfg := baseConfig()
+		cfg.Scopes = []goidc.Scope{goidc.ScopeEmail}
+		op, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(op.config.Scopes) != 2 || op.config.Scopes[1].ID != goidc.ScopeOpenID.ID {
+			t.Errorf("Scopes = %v", op.config.Scopes)
+		}
+	})
 }
 
 func TestDefaultHTTPClientFuncDoesNotFollowRedirects(t *testing.T) {
@@ -232,20 +169,77 @@ func TestDefaultHTTPClientFuncDoesNotFollowRedirects(t *testing.T) {
 }
 
 func TestNew_ValidationErrors(t *testing.T) {
-	issuer := "https://example.com"
-	var jwksFunc goidc.JWKSFunc = func(ctx context.Context) (goidc.JSONWebKeySet, error) {
-		return goidc.JSONWebKeySet{}, nil
-	}
-
 	tests := []struct {
 		name    string
-		opts    []Option
+		mutate  func(*Config)
 		wantErr string
-	}{}
+	}{
+		{
+			name:    "missing issuer",
+			mutate:  func(c *Config) { c.Issuer = "" },
+			wantErr: "issuer cannot be empty",
+		},
+		{
+			name:    "missing jwks",
+			mutate:  func(c *Config) { c.JWKS = nil },
+			wantErr: "the jwks function cannot be empty",
+		},
+		{
+			name:    "missing id token algs",
+			mutate:  func(c *Config) { c.IDTokenAlgs = nil },
+			wantErr: "at least one ID token signature algorithm must be provided",
+		},
+		{
+			name:    "missing grant manager",
+			mutate:  func(c *Config) { c.GrantManager = nil },
+			wantErr: "the grant manager is required",
+		},
+		{
+			name:    "missing client manager",
+			mutate:  func(c *Config) { c.ClientManager = nil },
+			wantErr: "the client manager is required",
+		},
+		{
+			name:    "missing auth manager",
+			mutate:  func(c *Config) { c.AuthManager = nil },
+			wantErr: "the auth manager is required",
+		},
+		{
+			name:    "missing refresh token manager",
+			mutate:  func(c *Config) { c.RefreshTokenManager = nil },
+			wantErr: "the refresh token manager is required",
+		},
+		{
+			name:    "missing logout manager",
+			mutate:  func(c *Config) { c.LogoutManager = nil },
+			wantErr: "the logout manager is required",
+		},
+		{
+			name:    "pairwise without func",
+			mutate:  func(c *Config) { c.SubjectIdentifierTypes = []goidc.SubIdentifierType{goidc.SubIdentifierPairwise} },
+			wantErr: "a pairwise subject function is required when pairwise subject identifier type is enabled",
+		},
+		{
+			name: "private key jwt without algs",
+			mutate: func(c *Config) {
+				c.AuthnMethods = []goidc.AuthnMethod{goidc.AuthnMethodPrivateKeyJWT}
+			},
+			wantErr: "at least one signature algorithm is required for private_key_jwt",
+		},
+		{
+			name: "pkce required without methods",
+			mutate: func(c *Config) {
+				c.PKCERequired = true
+			},
+			wantErr: "at least one code challenge method is required for PKCE",
+		},
+	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := New(Config{Issuer: issuer, JWKS: jwksFunc, IDTokenAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgRS256}}, test.opts...)
+			cfg := baseConfig()
+			test.mutate(&cfg)
+			_, err := New(cfg)
 			if err == nil {
 				t.Fatal("New() error = nil, want non-nil")
 			}
@@ -253,85 +247,5 @@ func TestNew_ValidationErrors(t *testing.T) {
 				t.Fatalf("New() error = %q, want %q", got, test.wantErr)
 			}
 		})
-	}
-}
-
-func TestMakeToken(t *testing.T) {
-	// Given.
-	issuer := "https://example.com"
-	jwk := oidctest.PrivateRS256JWK(t, "test_key", goidc.KeyUsageSignature)
-	op, _ := New(
-		Config{
-			Issuer: issuer,
-			JWKS: func(ctx context.Context) (goidc.JSONWebKeySet, error) {
-				return goidc.JSONWebKeySet{Keys: []goidc.JSONWebKey{jwk}}, nil
-			},
-			IDTokenAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
-		},
-		WithTokenOptions(func(_ context.Context, _ *goidc.Grant, _ *goidc.Client) goidc.TokenOptions {
-			return goidc.NewJWTTokenOptions(goidc.SigAlgRS256, 60)
-		}),
-	)
-
-	ctx := context.Background()
-	oidcCtx := oidc.NewContext(ctx, &op.config)
-	grant := &goidc.Grant{
-		ClientID: issuer,
-		Subject:  issuer,
-		Scopes:   "openid",
-	}
-
-	// When.
-	tkn, err := op.MakeToken(ctx, grant)
-
-	// Then.
-	if err != nil {
-		t.Error(err)
-	}
-
-	grantSessions := oidctest.Grants(t, oidcCtx)
-	if len(grantSessions) != 1 {
-		t.Errorf("len(grantSessions) = %d, want 1", len(grantSessions))
-	}
-	grantSession := grantSessions[0]
-	wantedSession := goidc.Grant{
-		ID:        grantSession.ID,
-		CreatedAt: grantSession.CreatedAt,
-		Subject:   issuer,
-		ClientID:  issuer,
-		Scopes:    "openid",
-	}
-	if diff := cmp.Diff(
-		*grantSession,
-		wantedSession,
-		cmpopts.EquateApprox(0, 1),
-		cmpopts.EquateEmpty(),
-	); diff != "" {
-		t.Error(diff)
-	}
-
-	claims, err := oidctest.SafeClaims(tkn, jwk)
-	if err != nil {
-		t.Fatalf("error parsing claims: %v", err)
-	}
-
-	now := timeutil.TimestampNow()
-	wantedClaims := map[string]any{
-		"iss":       issuer,
-		"sub":       issuer,
-		"client_id": issuer,
-		"scope":     grant.Scopes,
-		"exp":       float64(now + 60),
-		"iat":       float64(now),
-	}
-	if diff := cmp.Diff(
-		claims,
-		wantedClaims,
-		cmpopts.IgnoreMapEntries(func(k string, _ any) bool {
-			return k == "jti" || k == "grant_id"
-		}),
-		cmpopts.EquateApprox(0, 1),
-	); diff != "" {
-		t.Error(diff)
 	}
 }

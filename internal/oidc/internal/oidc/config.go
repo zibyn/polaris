@@ -1,10 +1,6 @@
 package oidc
 
-import (
-	"context"
-
-	"github.com/zibyn/polaris/internal/oidc/goidc"
-)
+import "github.com/zibyn/polaris/internal/oidc/goidc"
 
 type Configuration struct {
 	GrantManager goidc.GrantManager
@@ -18,14 +14,9 @@ type Configuration struct {
 	AuthCodeLifetimeSecs int
 	AuthSessionIDFunc    goidc.RandomFunc
 
-	OpaqueTokenEnabled bool
-	OpaqueTokenManager goidc.OpaqueTokenManager
-
 	// JWKSFunc retrieves the server's JWKS.
-	// The returned JWKS must include private keys if SignerFunc is not provided.
-	// When exposing it at the jwks endpoint, any private information is removed.
-	JWKSFunc   goidc.JWKSFunc
-	SignerFunc goidc.SignerFunc
+	// The returned JWKS must include private keys for signing.
+	JWKSFunc goidc.JWKSFunc
 
 	HandleGrantFunc    goidc.HandleGrantFunc
 	HandleTokenFunc    goidc.HandleTokenFunc
@@ -34,7 +25,6 @@ type Configuration struct {
 	TokenClaimsFunc    goidc.TokenClaimsFunc
 	AuthPolicies       []goidc.AuthnPolicy
 	Scopes             []goidc.Scope
-	OpenIDRequired     bool
 	GrantTypes         []goidc.GrantType
 	ResponseTypes      []goidc.ResponseType
 	ResponseModes      []goidc.ResponseMode
@@ -60,37 +50,23 @@ type Configuration struct {
 	RenderErrorFunc    goidc.RenderErrorFunc
 	HandleErrorFunc    goidc.HandleErrorFunc
 
-	AuthnMethods                            []goidc.AuthnMethod
-	AuthnMethodDefault                      goidc.AuthnMethod
-	AuthnMethodPrivateKeyJWTSigAlgs         []goidc.SignatureAlgorithm
-	AuthnMethodSecretJWTSigAlgs             []goidc.SignatureAlgorithm
-	AuthnMethodAttestationJWTIssuers        []goidc.AttestationIssuer
-	AuthnMethodAttestationJWTHTTPClientFunc goidc.HTTPClientFunc
+	AuthnMethods                    []goidc.AuthnMethod
+	AuthnMethodPrivateKeyJWTSigAlgs []goidc.SignatureAlgorithm
 
 	TokenEndpoint          string
-	OpaqueTokenFunc        goidc.OpaqueTokenFunc
 	TokenOptionsFunc       goidc.TokenOptionsFunc
 	VerifyClientSecretFunc goidc.VerifyClientSecretFunc
-	// TokenBindingRequired indicates that at least one mechanism of sender
-	// contraining tokens is required (DPoP).
-	TokenBindingRequired bool
 
 	JWKSEndpoint          string
 	AuthorizationEndpoint string
 	EndpointPrefix        string
 
-	UserInfoEndpoint       string
-	UserInfoDefaultSigAlg  goidc.SignatureAlgorithm
-	UserInfoSigAlgs        []goidc.SignatureAlgorithm
-	UserInfoEncEnabled     bool
-	UserInfoKeyEncAlgs     []goidc.KeyEncryptionAlgorithm
-	UserInfoContentEncAlgs []goidc.ContentEncryptionAlgorithm
+	UserInfoEndpoint      string
+	UserInfoDefaultSigAlg goidc.SignatureAlgorithm
+	UserInfoSigAlgs       []goidc.SignatureAlgorithm
 
-	IDTokenDefaultSigAlg  goidc.SignatureAlgorithm
-	IDTokenSigAlgs        []goidc.SignatureAlgorithm
-	IDTokenEncEnabled     bool
-	IDTokenKeyEncAlgs     []goidc.KeyEncryptionAlgorithm
-	IDTokenContentEncAlgs []goidc.ContentEncryptionAlgorithm
+	IDTokenDefaultSigAlg goidc.SignatureAlgorithm
+	IDTokenSigAlgs       []goidc.SignatureAlgorithm
 	// IDTokenLifetimeSecs defines the expiry time of ID tokens.
 	IDTokenLifetimeSecs int
 
@@ -98,42 +74,19 @@ type Configuration struct {
 	JWTLeewayTimeSecs int
 	JWTIDFunc         goidc.RandomFunc
 
-	LocalhostRedirectURIEnabled bool
-
-	TokenIntrospectionEnabled             bool
-	TokenIntrospectionEndpoint            string
-	TokenIntrospectionIsClientAllowedFunc goidc.IsClientAllowedTokenIntrospectionFunc
-
-	TokenRevocationEnabled                         bool
-	TokenRevocationEndpoint                        string
-	TokenRevocationIsClientAllowedFunc             goidc.IsClientAllowedFunc
-	TokenRevocationRevokeGrantOnAccessTokenEnabled bool
+	TokenRevocationEnabled             bool
+	TokenRevocationEndpoint            string
+	TokenRevocationIsClientAllowedFunc goidc.IsClientAllowedFunc
 
 	RefreshTokenManager         goidc.RefreshTokenManager
 	RefreshTokenFunc            goidc.RandomFunc
-	RefreshTokenShouldIssueFunc goidc.RefreshTokenShouldIssueFunc
 	RefreshTokenRotationEnabled bool
 	RefreshTokenLifetimeSecs    int
-
-	DPoPEnabled  bool
-	DPoPRequired bool
-	DPoPSigAlgs  []goidc.SignatureAlgorithm
 
 	PKCEEnabled                bool
 	PKCERequired               bool
 	PKCEDefaultChallengeMethod goidc.CodeChallengeMethod
 	PKCEChallengeMethods       []goidc.CodeChallengeMethod
-
-	RAREnabled            bool
-	RARDetailTypes        []goidc.AuthDetailType
-	RARValidateDetailFunc func(context.Context, goidc.AuthDetail) error
-	RARCompareDetailsFunc goidc.RARCompareDetailsFunc
-
-	ResourceIndicatorsEnabled bool
-	// ResourceIndicatorsRequired indicates that the resource parameter is
-	// required during authorization requests.
-	ResourceIndicatorsRequired bool
-	ResourceIndicators         []goidc.ResourceIndicator
 
 	HTTPClientFunc goidc.HTTPClientFunc
 	ConsumeJTIFunc goidc.ConsumeJTIFunc

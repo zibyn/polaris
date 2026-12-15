@@ -15,4 +15,5 @@ OpenID Federation、VC 签发(连同只为它存在的 pre-authorized code)、CI
 
 - `request` / `request_uri` 参数以 `request_not_supported` / `request_uri_not_supported` 拒绝;discovery 显式声明 `request_uri_parameter_supported: false`。
 - 运行时只依赖 `go-jose/v4` 与标准库(`google/uuid` 换成 `crypto/rand.Text`);`go-cmp` 仅用于测试。
-- 保留但尚未裁剪:DPoP、RAR、resource indicators、introspection、opaque token、attestation 客户端认证;Implicit / Hybrid 仍在代码里,只是 conformance 只测 code flow。
+- 已按 ticket 10 进一步裁剪:`docs/spec/protocol.md` 声明不支持的 DPoP、introspection、opaque token、RAR、resource indicators、`attest_*`/`client_secret_jwt` 客户端认证、Implicit/Hybrid、ID token/userinfo 加密以及端点/路径覆盖均已删除。
+- 配置收敛为 `provider.Config` 单一结构;`provider.New` 要求显式传入存储 manager,缺失时返回配置错误,不再静默回退到进程内存实现(内存实现仅由测试显式构造)。

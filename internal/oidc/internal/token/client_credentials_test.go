@@ -1,7 +1,6 @@
 package token
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -85,101 +84,6 @@ func TestGenerateClientCredentialsToken(t *testing.T) {
 			},
 		},
 		{
-			name: "resource indicators",
-			setup: func() (oidc.Context, request, *goidc.Client) {
-				ctx, req, c := setup(t)
-				ctx.ResourceIndicatorsEnabled = true
-				ctx.ResourceIndicators = []string{"https://resource.com"}
-				req.resources = []string{"https://resource.com"}
-				return ctx, req, c
-			},
-			validate: func(t *testing.T, ctx oidc.Context, resp response, _ *goidc.Client) {
-				grants := oidctest.Grants(t, ctx)
-				if len(grants) != 1 {
-					t.Fatalf("len(grants) = %d, want 1", len(grants))
-				}
-				if diff := cmp.Diff(grants[0].Resources, goidc.Resources{"https://resource.com"}); diff != "" {
-					t.Error(diff)
-				}
-
-				if diff := cmp.Diff(resp.Resources, goidc.Resources{"https://resource.com"}); diff != "" {
-					t.Error(diff)
-				}
-
-				claims, err := oidctest.SafeClaims(resp.AccessToken, oidctest.PrivateJWKS(t, ctx).Keys[0])
-				if err != nil {
-					t.Fatalf("error parsing claims: %v", err)
-				}
-				if diff := cmp.Diff(claims["aud"], "https://resource.com"); diff != "" {
-					t.Error(diff)
-				}
-			},
-		},
-		{
-			name: "auth details",
-			setup: func() (oidc.Context, request, *goidc.Client) {
-				ctx, req, c := setup(t)
-				ctx.RAREnabled = true
-				ctx.RARDetailTypes = []goidc.AuthDetailType{"type1", "type2"}
-				ctx.RARCompareDetailsFunc = func(_ context.Context, _, _ []goidc.AuthDetail) error {
-					return nil
-				}
-				req.authDetails = []goidc.AuthDetail{
-					{
-						"type":         "type1",
-						"random_claim": "random_value",
-					},
-					{
-						"type":         "type2",
-						"random_claim": "random_value",
-					},
-				}
-				return ctx, req, c
-			},
-			validate: func(t *testing.T, ctx oidc.Context, resp response, _ *goidc.Client) {
-				wantAuthDetails := []goidc.AuthDetail{
-					{
-						"type":         "type1",
-						"random_claim": "random_value",
-					},
-					{
-						"type":         "type2",
-						"random_claim": "random_value",
-					},
-				}
-
-				grants := oidctest.Grants(t, ctx)
-				if len(grants) != 1 {
-					t.Fatalf("len(grants) = %d, want 1", len(grants))
-				}
-				if diff := cmp.Diff(grants[0].AuthDetails, wantAuthDetails); diff != "" {
-					t.Error(diff)
-				}
-
-				if diff := cmp.Diff(resp.AuthorizationDetails, wantAuthDetails); diff != "" {
-					t.Error(diff)
-				}
-
-				claims, err := oidctest.SafeClaims(resp.AccessToken, oidctest.PrivateJWKS(t, ctx).Keys[0])
-				if err != nil {
-					t.Fatalf("error parsing claims: %v", err)
-				}
-				wantClaims := []any{
-					map[string]any{
-						"type":         "type1",
-						"random_claim": "random_value",
-					},
-					map[string]any{
-						"type":         "type2",
-						"random_claim": "random_value",
-					},
-				}
-				if diff := cmp.Diff(claims["authorization_details"], wantClaims); diff != "" {
-					t.Error(diff)
-				}
-			},
-		},
-		{
 			name: "openid scope filtered",
 			setup: func() (oidc.Context, request, *goidc.Client) {
 				ctx, req, c := setup(t)
@@ -241,44 +145,6 @@ func TestGenerateClientCredentialsToken(t *testing.T) {
 				return ctx, req, c
 			},
 			wantErr: goidc.ErrorCodeInvalidScope,
-			validate: func(t *testing.T, ctx oidc.Context, _ response, _ *goidc.Client) {
-				grants := oidctest.Grants(t, ctx)
-				if len(grants) != 0 {
-					t.Fatalf("len(grants) = %d, want 0", len(grants))
-				}
-			},
-		},
-		{
-			name: "invalid resource",
-			setup: func() (oidc.Context, request, *goidc.Client) {
-				ctx, req, c := setup(t)
-				ctx.ResourceIndicatorsEnabled = true
-				ctx.ResourceIndicators = []string{"https://resource.com"}
-				req.resources = []string{"https://other-resource.com"}
-				return ctx, req, c
-			},
-			wantErr: goidc.ErrorCodeInvalidTarget,
-			validate: func(t *testing.T, ctx oidc.Context, _ response, _ *goidc.Client) {
-				grants := oidctest.Grants(t, ctx)
-				if len(grants) != 0 {
-					t.Fatalf("len(grants) = %d, want 0", len(grants))
-				}
-			},
-		},
-		{
-			name: "invalid auth details type",
-			setup: func() (oidc.Context, request, *goidc.Client) {
-				ctx, req, c := setup(t)
-				ctx.RAREnabled = true
-				ctx.RARDetailTypes = []goidc.AuthDetailType{"type1"}
-				req.authDetails = []goidc.AuthDetail{
-					{
-						"type": "type2",
-					},
-				}
-				return ctx, req, c
-			},
-			wantErr: goidc.ErrorCodeInvalidAuthDetails,
 			validate: func(t *testing.T, ctx oidc.Context, _ response, _ *goidc.Client) {
 				grants := oidctest.Grants(t, ctx)
 				if len(grants) != 0 {

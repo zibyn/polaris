@@ -29,15 +29,6 @@ const (
 	    {{ if .state }}
 		<input type="hidden" name="state" value="{{ .state }}"/>
 		{{ end }}
-	    {{ if .access_token }}
-		<input type="hidden" name="access_token" value="{{ .access_token }}"/>
-		{{ end }}
-	    {{ if .token_type }}
-		<input type="hidden" name="token_type" value="{{ .token_type }}"/>
-		{{ end }}
-	    {{ if .id_token }}
-		<input type="hidden" name="id_token" value="{{ .id_token }}"/>
-		{{ end }}
 	    {{ if .error }}
 		<input type="hidden" name="error" value="{{ .error }}"/>
 		{{ end }}
@@ -110,8 +101,6 @@ func newRequest(req *http.Request) request {
 			Prompt:                  goidc.PromptType(req.URL.Query().Get("prompt")),
 			Display:                 goidc.DisplayValue(req.URL.Query().Get("display")),
 			ACRValues:               req.URL.Query().Get("acr_values"),
-			Resources:               req.URL.Query()["resource"],
-			DPoPJKT:                 req.URL.Query().Get("dpop_jkt"),
 			LoginHint:               req.URL.Query().Get("login_hint"),
 			LoginHintToken:          req.URL.Query().Get("login_hint_token"),
 			IDTokenHint:             req.URL.Query().Get("id_token_hint"),
@@ -132,13 +121,6 @@ func newRequest(req *http.Request) request {
 		}
 	}
 
-	if authorizationDetails := req.URL.Query().Get("authorization_details"); authorizationDetails != "" {
-		var authorizationDetailsObject []goidc.AuthDetail
-		if err := json.Unmarshal([]byte(authorizationDetails), &authorizationDetailsObject); err == nil {
-			params.AuthDetails = authorizationDetailsObject
-		}
-	}
-
 	if requestedExpiry, err := strconv.Atoi(req.URL.Query().Get("requested_expiry")); err == nil {
 		params.RequestedExpiry = &requestedExpiry
 	}
@@ -148,9 +130,6 @@ func newRequest(req *http.Request) request {
 
 type response struct {
 	issuer            string
-	accessToken       string
-	tokenType         goidc.TokenType
-	idToken           string
 	authorizationCode string
 	state             string
 	errorCode         goidc.ErrorCode
@@ -163,15 +142,6 @@ func (resp response) parameters() map[string]string {
 
 	if resp.issuer != "" {
 		params["iss"] = resp.issuer
-	}
-	if resp.accessToken != "" {
-		params["access_token"] = resp.accessToken
-	}
-	if resp.tokenType != "" {
-		params["token_type"] = string(resp.tokenType)
-	}
-	if resp.idToken != "" {
-		params["id_token"] = resp.idToken
 	}
 	if resp.authorizationCode != "" {
 		params["code"] = resp.authorizationCode
@@ -207,8 +177,6 @@ func newFormRequest(req *http.Request) request {
 		Prompt:                  goidc.PromptType(req.PostFormValue("prompt")),
 		Display:                 goidc.DisplayValue(req.PostFormValue("display")),
 		ACRValues:               req.PostFormValue("acr_values"),
-		Resources:               req.PostForm["resource"],
-		DPoPJKT:                 req.PostFormValue("dpop_jkt"),
 		LoginHint:               req.PostFormValue("login_hint"),
 		LoginHintToken:          req.PostFormValue("login_hint_token"),
 		IDTokenHint:             req.PostFormValue("id_token_hint"),
@@ -225,13 +193,6 @@ func newFormRequest(req *http.Request) request {
 		var claimsObject goidc.ClaimsObject
 		if err := json.Unmarshal([]byte(claims), &claimsObject); err == nil {
 			params.Claims = &claimsObject
-		}
-	}
-
-	if authorizationDetails := req.PostFormValue("authorization_details"); authorizationDetails != "" {
-		var authorizationDetailsObject []goidc.AuthDetail
-		if err := json.Unmarshal([]byte(authorizationDetails), &authorizationDetailsObject); err == nil {
-			params.AuthDetails = authorizationDetailsObject
 		}
 	}
 

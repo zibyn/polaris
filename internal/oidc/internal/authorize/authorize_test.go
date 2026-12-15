@@ -2,8 +2,6 @@ package authorize
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -41,8 +39,8 @@ func TestInitAuth(t *testing.T) {
 					AuthorizationParameters: goidc.AuthorizationParameters{
 						RedirectURI:  client.RedirectURIs[0],
 						Scopes:       client.ScopeIDs,
-						ResponseType: goidc.ResponseTypeCodeAndIDToken,
-						ResponseMode: goidc.ResponseModeFragment,
+						ResponseType: goidc.ResponseTypeCode,
+						ResponseMode: goidc.ResponseModeQuery,
 						Nonce:        "random_nonce",
 						State:        "random_state",
 					},
@@ -82,82 +80,11 @@ func TestInitAuth(t *testing.T) {
 					t.Fatalf("could not parse redirect url: %v", err)
 				}
 
-				redirectParams, err := url.ParseQuery(redirectURL.Fragment)
-				if err != nil {
-					t.Fatalf("could not parse redirect params: %v", err)
+				if redirectURL.Query().Get("code") != grant.AuthCode {
+					t.Errorf("code = %q, want %q", redirectURL.Query().Get("code"), grant.AuthCode)
 				}
-				if redirectParams.Get("code") != grant.AuthCode {
-					t.Errorf("code = %q, want %q", redirectParams.Get("code"), grant.AuthCode)
-				}
-				if redirectParams.Get("state") != req.State {
-					t.Errorf("state = %q, want %q", redirectParams.Get("state"), req.State)
-				}
-
-				idToken := redirectParams.Get("id_token")
-				if idToken == "" {
-					t.Fatal("expected id_token in redirect response")
-				}
-
-				claims, err := oidctest.SafeClaims(idToken, oidctest.PrivateJWKS(t, ctx).Keys[0])
-				if err != nil {
-					t.Fatalf("error parsing claims: %v", err)
-				}
-				now := timeutil.TimestampNow()
-				wantClaims := map[string]any{
-					"iss":    ctx.Issuer(),
-					"sub":    grant.Subject,
-					"aud":    client.ID,
-					"exp":    float64(now + ctx.IDTokenLifetimeSecs),
-					"iat":    float64(now),
-					"nonce":  req.Nonce,
-					"c_hash": halfHash(grant.AuthCode),
-					"s_hash": halfHash(req.State),
-				}
-				if diff := cmp.Diff(claims, wantClaims, cmpopts.EquateApprox(0, 1)); diff != "" {
-					t.Error(diff)
-				}
-			},
-		},
-		{
-			name: "resource indicators",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Client, request) {
-				ctx, client := setup(t)
-				ctx.ResourceIndicatorsEnabled = true
-				ctx.ResourceIndicators = []string{"https://resource1.com", "https://resource2.com"}
-				ctx.AuthPolicies[0].Authenticate = func(_ http.ResponseWriter, _ *http.Request, as *goidc.AuthnSession, _ *goidc.Client) (goidc.Status, error) {
-					as.Subject = "random_subject"
-					as.Username = "random_username"
-					as.GrantedScopes = as.Scopes
-					as.GrantedResources = []string{"https://resource1.com"}
-					return goidc.StatusSuccess, nil
-				}
-				req := request{
-					ClientID: client.ID,
-					AuthorizationParameters: goidc.AuthorizationParameters{
-						RedirectURI:  client.RedirectURIs[0],
-						Scopes:       client.ScopeIDs,
-						ResponseType: goidc.ResponseTypeCodeAndIDToken,
-						ResponseMode: goidc.ResponseModeFragment,
-						Nonce:        "random_nonce",
-						State:        "random_state",
-					},
-				}
-				req.Resources = []string{"https://resource1.com", "https://resource2.com"}
-				return ctx, client, req
-			},
-			validate: func(t *testing.T, ctx oidc.Context, _ *goidc.Client, req request) {
-				grants := oidctest.Grants(t, ctx)
-				if len(grants) != 1 {
-					t.Fatalf("len(grants) = %d, want 1", len(grants))
-				}
-
-				grant := grants[0]
-				wantResources := goidc.Resources{"https://resource1.com"}
-				if diff := cmp.Diff(grant.Resources, wantResources); diff != "" {
-					t.Error(diff)
-				}
-				if diff := cmp.Diff(grant.AuthParams.Resources, req.Resources); diff != "" {
-					t.Error(diff)
+				if redirectURL.Query().Get("state") != req.State {
+					t.Errorf("state = %q, want %q", redirectURL.Query().Get("state"), req.State)
 				}
 			},
 		},
@@ -183,7 +110,7 @@ func TestInitAuth(t *testing.T) {
 					AuthorizationParameters: goidc.AuthorizationParameters{
 						RedirectURI:  client.RedirectURIs[0],
 						Scopes:       client.ScopeIDs,
-						ResponseType: goidc.ResponseTypeCodeAndIDToken,
+						ResponseType: goidc.ResponseTypeCode,
 						Nonce:        "random_nonce",
 						IDTokenHint:  idToken,
 					},
@@ -253,7 +180,7 @@ func TestInitAuth(t *testing.T) {
 					AuthorizationParameters: goidc.AuthorizationParameters{
 						RedirectURI:  "https://invalid.com",
 						Scopes:       client.ScopeIDs,
-						ResponseType: goidc.ResponseTypeCodeAndIDToken,
+						ResponseType: goidc.ResponseTypeCode,
 						ResponseMode: goidc.ResponseModeFragment,
 						Nonce:        "random_nonce",
 						State:        "random_state",
@@ -296,7 +223,7 @@ func TestInitAuth(t *testing.T) {
 					AuthorizationParameters: goidc.AuthorizationParameters{
 						RedirectURI:  client.RedirectURIs[0],
 						Scopes:       client.ScopeIDs,
-						ResponseType: goidc.ResponseTypeIDToken,
+						ResponseType: goidc.ResponseType("id_token"),
 					},
 				}
 				return ctx, client, req
@@ -306,12 +233,8 @@ func TestInitAuth(t *testing.T) {
 				if err != nil {
 					t.Fatalf("could not parse redirect url: %v", err)
 				}
-				redirectParams, err := url.ParseQuery(redirectURL.Fragment)
-				if err != nil {
-					t.Fatalf("could not parse redirect params: %v", err)
-				}
-				if redirectParams.Get("error") != string(goidc.ErrorCodeInvalidRequest) {
-					t.Errorf("error = %q, want %q", redirectParams.Get("error"), goidc.ErrorCodeInvalidRequest)
+				if redirectURL.Query().Get("error") != string(goidc.ErrorCodeInvalidRequest) {
+					t.Errorf("error = %q, want %q", redirectURL.Query().Get("error"), goidc.ErrorCodeInvalidRequest)
 				}
 			},
 		},
@@ -557,19 +480,10 @@ func setUpAuth(t *testing.T) (oidc.Context, *goidc.Client) {
 			as.Subject = "random_subject"
 			as.Username = "random_username"
 			as.GrantedScopes = as.Scopes
-			as.GrantedAuthDetails = as.AuthDetails
-			as.GrantedResources = as.Resources
 			return goidc.StatusSuccess, nil
 		},
 	)
 	ctx.AuthPolicies = append(ctx.AuthPolicies, policy)
 
 	return ctx, client
-}
-
-func halfHash(claim string) string {
-	hash := sha256.New()
-	hash.Write([]byte(claim))
-	halfHashedClaim := hash.Sum(nil)[:hash.Size()/2]
-	return base64.RawURLEncoding.EncodeToString(halfHashedClaim)
 }

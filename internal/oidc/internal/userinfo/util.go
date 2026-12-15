@@ -8,7 +8,6 @@ import (
 
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 	"github.com/zibyn/polaris/internal/oidc/internal/client"
-	"github.com/zibyn/polaris/internal/oidc/internal/joseutil"
 	"github.com/zibyn/polaris/internal/oidc/internal/oidc"
 	"github.com/zibyn/polaris/internal/oidc/internal/strutil"
 	"github.com/zibyn/polaris/internal/oidc/internal/token"
@@ -20,26 +19,20 @@ func handleUserInfoRequest(ctx oidc.Context) (response, error) {
 		return response{}, goidc.WrapError(goidc.ErrorCodeInvalidToken, "invalid token", errors.New("authorization bearer token is required"))
 	}
 
-	tokenInfo, grant, err := token.Introspect(ctx, accessToken, nil)
-	if err != nil {
-		return response{}, fmt.Errorf("could not introspect the access token: %w", err)
-	}
-
-	if !tokenInfo.IsActive {
+	tokenInfo, err := token.ValidateAccessToken(ctx, accessToken)
+	if errors.Is(err, goidc.ErrNotFound) {
 		return response{}, goidc.WrapError(goidc.ErrorCodeInvalidToken, "invalid token", errors.New("the access token is inactive or expired"))
+	}
+	if err != nil {
+		return response{}, fmt.Errorf("could not validate the access token: %w", err)
 	}
 
 	if !strutil.ContainsOpenID(tokenInfo.Scopes) {
 		return response{}, goidc.WrapError(goidc.ErrorCodeAccessDenied, "access denied", errors.New("the access token does not include the openid scope"))
 	}
 
-	if tokenInfo.Confirmation != nil {
-		if err := token.ValidatePoP(ctx, accessToken, *tokenInfo.Confirmation); err != nil {
-			return response{}, err
-		}
-	}
-
-	c, err := client.Client(ctx, tokenInfo.ClientID)
+	grant := tokenInfo.Grant
+	c, err := client.Client(ctx, grant.ClientID)
 	if err != nil {
 		return response{}, fmt.Errorf("could not load the client for the active token: %w", err)
 	}
@@ -77,29 +70,7 @@ func handleUserInfoRequest(ctx oidc.Context) (response, error) {
 		return response{}, fmt.Errorf("could not sign the user info claims: %w", err)
 	}
 
-	// If the client doesn't require the user info to be encrypted, just return the claims as a signed JWT.
-	if !ctx.UserInfoEncEnabled || c.UserInfoKeyEncAlg == "" {
-		return response{
-			jwtClaims: claimsJWS,
-		}, nil
-	}
-
-	jwk, err := client.JWKByAlg(ctx, c, string(c.UserInfoKeyEncAlg))
-	if err != nil {
-		return response{}, fmt.Errorf("could not resolve an encryption key for the user info response: %w", err)
-	}
-
-	contentEncAlg := ctx.UserInfoContentEncAlgs[0]
-	if c.UserInfoContentEncAlg != "" && slices.Contains(ctx.UserInfoContentEncAlgs, c.UserInfoContentEncAlg) {
-		contentEncAlg = c.UserInfoContentEncAlg
-	}
-
-	claimsJWE, err := joseutil.Encrypt(claimsJWS, jwk, contentEncAlg, nil)
-	if err != nil {
-		return response{}, fmt.Errorf("could not encrypt the user info response: %w", err)
-	}
-
 	return response{
-		jwtClaims: claimsJWE,
+		jwtClaims: claimsJWS,
 	}, nil
 }

@@ -1,24 +1,18 @@
 package token
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
-	"github.com/zibyn/polaris/internal/oidc/internal/client"
-	"github.com/zibyn/polaris/internal/oidc/internal/hashutil"
-	"github.com/zibyn/polaris/internal/oidc/internal/joseutil"
 	"github.com/zibyn/polaris/internal/oidc/internal/oidc"
 	"github.com/zibyn/polaris/internal/oidc/internal/timeutil"
 )
 
 type IssuanceOptions struct {
-	Scopes      string
-	AuthDetails []goidc.AuthDetail
-	Resources   goidc.Resources
+	Scopes string
 }
 
 // Issue creates a new access token for the grant, persists both the grant and
@@ -27,6 +21,9 @@ func Issue(ctx oidc.Context, grant *goidc.Grant, c *goidc.Client, opts *Issuance
 	if opts == nil {
 		opts = &IssuanceOptions{}
 	}
+	if c == nil {
+		c = &goidc.Client{ID: grant.ClientID}
+	}
 
 	tknOpts := ctx.TokenOptions(grant, c)
 	subType := ctx.SubIdentifierTypeDefault
@@ -34,102 +31,54 @@ func Issue(ctx oidc.Context, grant *goidc.Grant, c *goidc.Client, opts *Issuance
 		subType = c.SubIdentifierType
 	}
 
-	if !ctx.OpaqueTokenEnabled && tknOpts.Format == goidc.TokenFormatOpaque {
-		return nil, "", errors.New("opaque tokens are not enabled")
-	}
-
 	now := timeutil.TimestampNow()
 	tkn := &goidc.Token{
-		GrantID:       grant.ID,
-		Subject:       grant.Subject,
-		ClientID:      grant.ClientID,
-		Scopes:        grant.Scopes,
-		AuthDetails:   grant.AuthDetails,
-		Resources:     grant.Resources,
-		JWKThumbprint: grant.JWKThumbprint,
-		CreatedAt:     now,
-		ExpiresAt:     now + tknOpts.LifetimeSecs,
-		Format:        tknOpts.Format,
-		SigAlg:        tknOpts.JWTSigAlg,
-	}
-	if tkn.JWKThumbprint != "" {
-		tkn.Type = goidc.TokenTypeDPoP
-	} else {
-		tkn.Type = goidc.TokenTypeBearer
+		GrantID:   grant.ID,
+		Subject:   grant.Subject,
+		ClientID:  grant.ClientID,
+		Scopes:    grant.Scopes,
+		CreatedAt: now,
+		ExpiresAt: now + tknOpts.LifetimeSecs,
+		Type:      goidc.TokenTypeBearer,
+		SigAlg:    tknOpts.JWTSigAlg,
 	}
 	if opts.Scopes != "" {
 		tkn.Scopes = opts.Scopes
 	}
-	if ctx.RAREnabled && opts.AuthDetails != nil {
-		tkn.AuthDetails = opts.AuthDetails
+
+	tkn.ID = ctx.JWTID()
+
+	sub := tkn.Subject
+	if subType == goidc.SubIdentifierPairwise && grant.Subject != grant.ClientID {
+		sub = ctx.PairwiseSubject(grant.Subject, c)
 	}
-	if ctx.ResourceIndicatorsEnabled && opts.Resources != nil {
-		tkn.Resources = opts.Resources
+
+	claims := map[string]any{
+		goidc.ClaimTokenID:  tkn.ID,
+		goidc.ClaimGrantID:  grant.ID,
+		goidc.ClaimIssuer:   ctx.Issuer(),
+		goidc.ClaimSubject:  sub,
+		goidc.ClaimScope:    tkn.Scopes,
+		goidc.ClaimIssuedAt: now,
+		goidc.ClaimExpiry:   tkn.ExpiresAt,
 	}
 
-	var tokenValue string
-	switch tknOpts.Format {
-	case goidc.TokenFormatOpaque:
-		tkn.ID = ctx.OpaqueTokenValue(grant)
-		tokenValue = tkn.ID
-	case goidc.TokenFormatJWT:
-		tkn.ID = ctx.JWTID()
+	if tkn.ClientID != "" {
+		claims[goidc.ClaimClientID] = tkn.ClientID
+	}
 
-		sub := tkn.Subject
-		if subType == goidc.SubIdentifierPairwise && grant.Subject != grant.ClientID {
-			sub = ctx.PairwiseSubject(grant.Subject, c)
-		}
+	maps.Copy(claims, ctx.TokenClaims(tkn, grant))
 
-		claims := map[string]any{
-			goidc.ClaimTokenID:  tkn.ID,
-			goidc.ClaimGrantID:  grant.ID,
-			goidc.ClaimIssuer:   ctx.Issuer(),
-			goidc.ClaimSubject:  sub,
-			goidc.ClaimScope:    tkn.Scopes,
-			goidc.ClaimIssuedAt: now,
-			goidc.ClaimExpiry:   tkn.ExpiresAt,
-		}
-
-		if tkn.ClientID != "" {
-			claims[goidc.ClaimClientID] = tkn.ClientID
-		}
-
-		if tkn.AuthDetails != nil {
-			claims[goidc.ClaimAuthDetails] = tkn.AuthDetails
-		}
-
-		if tkn.Resources != nil {
-			claims[goidc.ClaimAudience] = tkn.Resources
-		}
-
-		confirmation := make(map[string]string)
-		if tkn.JWKThumbprint != "" {
-			confirmation["jkt"] = tkn.JWKThumbprint
-		}
-		if len(confirmation) != 0 {
-			claims["cnf"] = confirmation
-		}
-
-		maps.Copy(claims, ctx.TokenClaims(tkn, grant))
-
-		signed, err := ctx.Sign(claims, tkn.SigAlg, (&jose.SignerOptions{}).WithType("at+jwt"))
-		if err != nil {
-			return nil, "", fmt.Errorf("could not sign the access token: %w", err)
-		}
-
-		tokenValue = signed
+	signed, err := ctx.Sign(claims, tkn.SigAlg, (&jose.SignerOptions{}).WithType("at+jwt"))
+	if err != nil {
+		return nil, "", fmt.Errorf("could not sign the access token: %w", err)
 	}
 
 	if err := ctx.HandleToken(tkn, grant); err != nil {
 		return nil, "", err
 	}
-	if tkn.Format == goidc.TokenFormatOpaque {
-		if err := ctx.SaveOpaqueToken(tkn); err != nil {
-			return nil, "", err
-		}
-	}
 
-	return tkn, tokenValue, nil
+	return tkn, signed, nil
 }
 
 func MakeIDToken(ctx oidc.Context, c *goidc.Client, opts IDTokenOptions) (string, error) {
@@ -161,24 +110,6 @@ func MakeIDToken(ctx oidc.Context, c *goidc.Client, opts IDTokenOptions) (string
 		claims[goidc.ClaimAudience] = c.ID
 	}
 
-	if alg != goidc.SigAlgNone {
-		if opts.AccessToken != "" {
-			claims[goidc.ClaimAccessTokenHash] = hashutil.HalfHash(opts.AccessToken, alg)
-		}
-
-		if opts.AuthorizationCode != "" {
-			claims[goidc.ClaimAuthzCodeHash] = hashutil.HalfHash(opts.AuthorizationCode, alg)
-		}
-
-		if opts.State != "" {
-			claims[goidc.ClaimStateHash] = hashutil.HalfHash(opts.State, alg)
-		}
-
-		if opts.RefreshToken != "" {
-			claims[goidc.ClaimRefreshTokenHash] = hashutil.HalfHash(opts.RefreshToken, alg)
-		}
-	}
-
 	if opts.Nonce != "" {
 		claims[goidc.ClaimNonce] = opts.Nonce
 	}
@@ -189,27 +120,7 @@ func MakeIDToken(ctx oidc.Context, c *goidc.Client, opts IDTokenOptions) (string
 	if err != nil {
 		return "", fmt.Errorf("could not sign the id token: %w", err)
 	}
-
-	// If encryption is disabled, just return the signed ID token.
-	if !ctx.IDTokenEncEnabled || c.IDTokenKeyEncAlg == "" {
-		return idToken, nil
-	}
-
-	jwk, err := client.JWKByAlg(ctx, c, string(c.IDTokenKeyEncAlg))
-	if err != nil {
-		return "", fmt.Errorf("could not resolve an encryption key for the id token: %w", err)
-	}
-
-	contentEncAlg := ctx.IDTokenContentEncAlgs[0]
-	if c.IDTokenContentEncAlg != "" && slices.Contains(ctx.IDTokenContentEncAlgs, c.IDTokenContentEncAlg) {
-		contentEncAlg = c.IDTokenContentEncAlg
-	}
-
-	encIDToken, err := joseutil.Encrypt(idToken, jwk, contentEncAlg, nil)
-	if err != nil {
-		return "", fmt.Errorf("could not encrypt the id token: %w", err)
-	}
-	return encIDToken, nil
+	return idToken, nil
 }
 
 func generateToken(ctx oidc.Context, req request) (response, error) {

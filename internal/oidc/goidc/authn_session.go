@@ -23,13 +23,6 @@ type AuthnSession struct {
 	// GrantedScopes is the scopes the client will be granted access once the
 	// access token is generated.
 	GrantedScopes string `json:"granted_scopes,omitempty"`
-	// GrantedAuthDetails is the authorization details the client will be granted
-	// access once the access token is generated.
-	GrantedAuthDetails []AuthDetail `json:"granted_authorization_details,omitempty"`
-	GrantedResources   Resources    `json:"granted_resources,omitempty"`
-
-	JWKThumbprint string `json:"jwk_thumbprint,omitempty"`
-
 	// Store allows storing additional information between interactions.
 	Store             map[string]any `json:"store,omitempty"`
 	ExpiresAt         int            `json:"expires_at"`

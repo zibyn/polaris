@@ -10,7 +10,6 @@ import (
 var _ goidc.AuthManager = &Manager{}
 var _ goidc.RefreshTokenManager = &Manager{}
 var _ goidc.GrantManager = &Manager{}
-var _ goidc.OpaqueTokenManager = &Manager{}
 var _ goidc.LogoutManager = &Manager{}
 
 type Manager struct {
@@ -20,8 +19,6 @@ type Manager struct {
 	clientMutex    sync.RWMutex
 	Grants         map[string]*goidc.Grant
 	grantMutex     sync.RWMutex
-	Tokens         map[string]*goidc.Token
-	tokenMutex     sync.RWMutex
 	LogoutSessions map[string]*goidc.LogoutSession
 	logoutMutex    sync.RWMutex
 	maxSize        int
@@ -32,7 +29,6 @@ func NewManager(maxSize int) *Manager {
 		Sessions:       make(map[string]*goidc.AuthnSession),
 		Clients:        make(map[string]*goidc.Client),
 		Grants:         make(map[string]*goidc.Grant),
-		Tokens:         make(map[string]*goidc.Token),
 		LogoutSessions: make(map[string]*goidc.LogoutSession),
 		maxSize:        maxSize,
 	}
@@ -162,30 +158,6 @@ func (m *Manager) GrantByRefreshToken(_ context.Context, tkn string) (*goidc.Gra
 	}
 
 	return nil, goidc.ErrNotFound
-}
-
-func (m *Manager) SaveToken(_ context.Context, token *goidc.Token) error {
-	m.tokenMutex.Lock()
-	defer m.tokenMutex.Unlock()
-
-	if len(m.Tokens) >= m.maxSize {
-		removeOldest(m.Tokens, func(t *goidc.Token) int { return t.CreatedAt })
-	}
-
-	m.Tokens[token.ID] = token
-	return nil
-}
-
-func (m *Manager) Token(_ context.Context, id string) (*goidc.Token, error) {
-	m.tokenMutex.RLock()
-	defer m.tokenMutex.RUnlock()
-
-	token, exists := m.Tokens[id]
-	if !exists {
-		return nil, goidc.ErrNotFound
-	}
-
-	return token, nil
 }
 
 func (m *Manager) SaveLogoutSession(_ context.Context, session *goidc.LogoutSession) error {

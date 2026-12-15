@@ -24,11 +24,9 @@ const (
 	ErrorCodeInvalidCredentialRequest ErrorCode = "invalid_credential_request" //nolint:gosec
 	ErrorCodeUnauthorizedClient       ErrorCode = "unauthorized_client"
 	ErrorCodeInvalidScope             ErrorCode = "invalid_scope"
-	ErrorCodeInvalidAuthDetails       ErrorCode = "invalid_authorization_details"
 	ErrorCodeUnsupportedGrantType     ErrorCode = "unsupported_grant_type"
 	ErrorCodeInvalidToken             ErrorCode = "invalid_token"
 	ErrorCodeInternalError            ErrorCode = "internal_error"
-	ErrorCodeInvalidTarget            ErrorCode = "invalid_target"
 	ErrorCodeInvalidRedirectURI       ErrorCode = "invalid_redirect_uri"
 	ErrorCodeInvalidClientMetadata    ErrorCode = "invalid_client_metadata"
 	ErrorCodeRequestNotSupported      ErrorCode = "request_not_supported"

@@ -11,32 +11,23 @@ import (
 )
 
 func TestOIDCConfig(t *testing.T) {
-	// Given.
 	tokenKey := oidctest.PrivateRS256JWK(t, "token_signature_key", goidc.KeyUsageSignature)
 	userKey := oidctest.PrivateRS256JWK(t, "user_signature_key", goidc.KeyUsageSignature)
 	config := &oidc.Configuration{
-		Host:                       "https://example.com",
-		JWKSEndpoint:               "/jwks",
-		TokenEndpoint:              "/token",
-		AuthorizationEndpoint:      "/authorize",
-		UserInfoEndpoint:           "/userinfo",
-		TokenIntrospectionEndpoint: "/introspect",
-		TokenRevocationEndpoint:    "/revoke",
-		Scopes: []goidc.Scope{
-			goidc.ScopeOpenID, goidc.ScopeEmail,
-		},
+		Host:                  "https://example.com",
+		JWKSEndpoint:          "/jwks",
+		TokenEndpoint:         "/token",
+		AuthorizationEndpoint: "/authorize",
+		UserInfoEndpoint:      "/userinfo",
+		Scopes:                []goidc.Scope{goidc.ScopeOpenID, goidc.ScopeEmail},
 		JWKSFunc: func(ctx context.Context) (goidc.JSONWebKeySet, error) {
-			return goidc.JSONWebKeySet{
-				Keys: []goidc.JSONWebKey{tokenKey, userKey},
-			}, nil
+			return goidc.JSONWebKeySet{Keys: []goidc.JSONWebKey{tokenKey, userKey}}, nil
 		},
-		ResponseTypes: []goidc.ResponseType{goidc.ResponseTypeCode},
-		ResponseModes: []goidc.ResponseMode{goidc.ResponseModeQuery},
-		Claims:        []string{"random_claim"},
-		ClaimTypes:    []goidc.ClaimType{goidc.ClaimTypeNormal},
-		SubIdentifierTypes: []goidc.SubIdentifierType{
-			goidc.SubIdentifierPublic,
-		},
+		ResponseTypes:          []goidc.ResponseType{goidc.ResponseTypeCode},
+		ResponseModes:          []goidc.ResponseMode{goidc.ResponseModeQuery},
+		Claims:                 []string{"random_claim"},
+		ClaimTypes:             []goidc.ClaimType{goidc.ClaimTypeNormal},
+		SubIdentifierTypes:     []goidc.SubIdentifierType{goidc.SubIdentifierPublic},
 		IssuerRespParamEnabled: true,
 		ClaimsParamEnabled:     true,
 		ACRs:                   []goidc.ACR{"0"},
@@ -48,37 +39,25 @@ func TestOIDCConfig(t *testing.T) {
 		AuthnMethods: []goidc.AuthnMethod{
 			goidc.AuthnMethodNone,
 			goidc.AuthnMethodPrivateKeyJWT,
-			goidc.AuthnMethodSecretJWT,
 		},
 		AuthnMethodPrivateKeyJWTSigAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgPS256},
-		AuthnMethodSecretJWTSigAlgs:     []goidc.SignatureAlgorithm{goidc.SigAlgHS256},
-		RAREnabled:                      true,
-		RARDetailTypes:                  []goidc.AuthDetailType{"detail_type"},
 	}
 	ctx := oidc.Context{Configuration: config}
 
-	// When.
 	got := NewConfiguration(ctx)
 
-	// Then.
 	want := goidc.Configuration{
-		Issuer:                ctx.Issuer(),
-		AuthorizationEndpoint: ctx.Issuer() + ctx.AuthorizationEndpoint,
-		TokenEndpoint:         ctx.Issuer() + ctx.TokenEndpoint,
-		UserInfoEndpoint:      ctx.Issuer() + ctx.UserInfoEndpoint,
-		JWKSEndpoint:          ctx.Issuer() + ctx.JWKSEndpoint,
-		Scopes:                []string{"openid", "email"},
-		TokenAuthnMethods:     ctx.AuthnMethods,
-		TokenAuthnSigAlgs: []goidc.SignatureAlgorithm{
-			goidc.SigAlgPS256, goidc.SigAlgHS256,
-		},
-		GrantTypes: ctx.GrantTypes,
-		UserInfoSigAlgs: []goidc.SignatureAlgorithm{
-			goidc.SignatureAlgorithm(userKey.Algorithm),
-		},
-		IDTokenSigAlgs: []goidc.SignatureAlgorithm{
-			goidc.SignatureAlgorithm(userKey.Algorithm),
-		},
+		Issuer:                     ctx.Issuer(),
+		AuthorizationEndpoint:      ctx.Issuer() + ctx.AuthorizationEndpoint,
+		TokenEndpoint:              ctx.Issuer() + ctx.TokenEndpoint,
+		UserInfoEndpoint:           ctx.Issuer() + ctx.UserInfoEndpoint,
+		JWKSEndpoint:               ctx.Issuer() + ctx.JWKSEndpoint,
+		Scopes:                     []string{"openid", "email"},
+		TokenAuthnMethods:          ctx.AuthnMethods,
+		TokenAuthnSigAlgs:          []goidc.SignatureAlgorithm{goidc.SigAlgPS256},
+		GrantTypes:                 ctx.GrantTypes,
+		UserInfoSigAlgs:            []goidc.SignatureAlgorithm{goidc.SignatureAlgorithm(userKey.Algorithm)},
+		IDTokenSigAlgs:             []goidc.SignatureAlgorithm{goidc.SignatureAlgorithm(userKey.Algorithm)},
 		ResponseTypes:              ctx.ResponseTypes,
 		ResponseModes:              ctx.ResponseModes,
 		UserClaimsSupported:        ctx.Claims,
@@ -86,12 +65,8 @@ func TestOIDCConfig(t *testing.T) {
 		SubIdentifierTypes:         ctx.SubIdentifierTypes,
 		IssuerResponseParamEnabled: ctx.IssuerRespParamEnabled,
 		ClaimsParamEnabled:         ctx.ClaimsParamEnabled,
-		AuthDetailsEnabled:         ctx.RAREnabled,
-		AuthDetailTypesSupported:   []goidc.AuthDetailType{"detail_type"},
 		ACRs:                       []goidc.ACR{"0"},
-		DisplayValues: []goidc.DisplayValue{
-			goidc.DisplayValuePage,
-		},
+		DisplayValues:              []goidc.DisplayValue{goidc.DisplayValuePage},
 	}
 	if diff := cmp.Diff(got, want); diff != "" {
 		t.Error(diff)
@@ -99,106 +74,64 @@ func TestOIDCConfig(t *testing.T) {
 }
 
 func TestOIDCConfig_WithVariants(t *testing.T) {
-	// Given.
-	tokenKey := oidctest.PrivateRS256JWK(t, "token_signature_key",
-		goidc.KeyUsageSignature)
-	userInfoKey := oidctest.PrivateRS256JWK(t, "user_info_signature_key",
-		goidc.KeyUsageSignature)
-	jarmKey := oidctest.PrivateRS256JWK(t, "jarm_signature_key",
-		goidc.KeyUsageSignature)
+	tokenKey := oidctest.PrivateRS256JWK(t, "token_signature_key", goidc.KeyUsageSignature)
+	userInfoKey := oidctest.PrivateRS256JWK(t, "user_info_signature_key", goidc.KeyUsageSignature)
 	config := &oidc.Configuration{
-		Host:                       "https://example.com",
-		JWKSEndpoint:               "/jwks",
-		TokenEndpoint:              "/token",
-		AuthorizationEndpoint:      "/authorize",
-		UserInfoEndpoint:           "/userinfo",
-		TokenIntrospectionEndpoint: "/introspect",
-		TokenRevocationEndpoint:    "/revoke",
-		Scopes: []goidc.Scope{
-			goidc.ScopeOpenID, goidc.ScopeEmail,
-		},
+		Host:                    "https://example.com",
+		JWKSEndpoint:            "/jwks",
+		TokenEndpoint:           "/token",
+		AuthorizationEndpoint:   "/authorize",
+		UserInfoEndpoint:        "/userinfo",
+		TokenRevocationEndpoint: "/revoke",
+		Scopes:                  []goidc.Scope{goidc.ScopeOpenID, goidc.ScopeEmail},
 		JWKSFunc: func(ctx context.Context) (goidc.JSONWebKeySet, error) {
-			return goidc.JSONWebKeySet{
-				Keys: []goidc.JSONWebKey{tokenKey, userInfoKey, jarmKey},
-			}, nil
+			return goidc.JSONWebKeySet{Keys: []goidc.JSONWebKey{tokenKey, userInfoKey}}, nil
 		},
-		ResponseTypes: []goidc.ResponseType{goidc.ResponseTypeCode},
-		ResponseModes: []goidc.ResponseMode{goidc.ResponseModeQuery},
-		Claims:        []string{"random_claim"},
-		ClaimTypes:    []goidc.ClaimType{goidc.ClaimTypeNormal},
-		SubIdentifierTypes: []goidc.SubIdentifierType{
-			goidc.SubIdentifierPublic,
-		},
-		IssuerRespParamEnabled: true,
-		ClaimsParamEnabled:     true,
-		ACRs:                   []goidc.ACR{"0"},
-		DisplayValues:          []goidc.DisplayValue{goidc.DisplayValuePage},
-		UserInfoDefaultSigAlg:  goidc.SignatureAlgorithm(userInfoKey.Algorithm),
-		UserInfoSigAlgs:        []goidc.SignatureAlgorithm{goidc.SignatureAlgorithm(userInfoKey.Algorithm)},
-		IDTokenDefaultSigAlg:   goidc.SignatureAlgorithm(userInfoKey.Algorithm),
-		IDTokenSigAlgs:         []goidc.SignatureAlgorithm{goidc.SignatureAlgorithm(userInfoKey.Algorithm)},
-		AuthnMethods: []goidc.AuthnMethod{
-			goidc.AuthnMethodNone,
-			goidc.AuthnMethodPrivateKeyJWT,
-			goidc.AuthnMethodSecretJWT,
-		},
+		ResponseTypes:                   []goidc.ResponseType{goidc.ResponseTypeCode},
+		ResponseModes:                   []goidc.ResponseMode{goidc.ResponseModeQuery},
+		Claims:                          []string{"random_claim"},
+		ClaimTypes:                      []goidc.ClaimType{goidc.ClaimTypeNormal},
+		SubIdentifierTypes:              []goidc.SubIdentifierType{goidc.SubIdentifierPublic},
+		IssuerRespParamEnabled:          true,
+		ClaimsParamEnabled:              true,
+		ACRs:                            []goidc.ACR{"0"},
+		DisplayValues:                   []goidc.DisplayValue{goidc.DisplayValuePage},
+		UserInfoDefaultSigAlg:           goidc.SignatureAlgorithm(userInfoKey.Algorithm),
+		UserInfoSigAlgs:                 []goidc.SignatureAlgorithm{goidc.SignatureAlgorithm(userInfoKey.Algorithm)},
+		IDTokenDefaultSigAlg:            goidc.SignatureAlgorithm(userInfoKey.Algorithm),
+		IDTokenSigAlgs:                  []goidc.SignatureAlgorithm{goidc.SignatureAlgorithm(userInfoKey.Algorithm)},
+		AuthnMethods:                    []goidc.AuthnMethod{goidc.AuthnMethodNone, goidc.AuthnMethodPrivateKeyJWT},
 		AuthnMethodPrivateKeyJWTSigAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgPS256},
-		AuthnMethodSecretJWTSigAlgs:     []goidc.SignatureAlgorithm{goidc.SigAlgHS256},
-		RAREnabled:                      true,
-		RARDetailTypes:                  []goidc.AuthDetailType{"detail_type"},
-		DPoPEnabled:                     true,
-		DPoPSigAlgs:                     []goidc.SignatureAlgorithm{goidc.SigAlgPS256},
-		TokenIntrospectionEnabled:       true,
 		TokenRevocationEnabled:          true,
 	}
 	ctx := oidc.Context{Configuration: config}
 
-	// When.
 	got := NewConfiguration(ctx)
 
-	// Then.
 	want := goidc.Configuration{
-		Issuer:                     ctx.Issuer(),
-		AuthorizationEndpoint:      ctx.Issuer() + ctx.AuthorizationEndpoint,
-		TokenEndpoint:              ctx.Issuer() + ctx.TokenEndpoint,
-		UserInfoEndpoint:           ctx.Issuer() + ctx.UserInfoEndpoint,
-		JWKSEndpoint:               ctx.Issuer() + ctx.JWKSEndpoint,
-		TokenIntrospectionEndpoint: ctx.Issuer() + ctx.TokenIntrospectionEndpoint,
-		TokenRevocationEndpoint:    ctx.Issuer() + ctx.TokenRevocationEndpoint,
-		Scopes:                     []string{"openid", "email"},
-		TokenAuthnMethods:          ctx.AuthnMethods,
-		TokenAuthnSigAlgs: []goidc.SignatureAlgorithm{
-			goidc.SigAlgPS256, goidc.SigAlgHS256,
-		},
-		TokenIntrospectionAuthnMethods: ctx.AuthnMethods,
-		TokenIntrospectionAuthnSigAlgs: []goidc.SignatureAlgorithm{
-			goidc.SigAlgPS256, goidc.SigAlgHS256,
-		},
+		Issuer:                      ctx.Issuer(),
+		AuthorizationEndpoint:       ctx.Issuer() + ctx.AuthorizationEndpoint,
+		TokenEndpoint:               ctx.Issuer() + ctx.TokenEndpoint,
+		UserInfoEndpoint:            ctx.Issuer() + ctx.UserInfoEndpoint,
+		JWKSEndpoint:                ctx.Issuer() + ctx.JWKSEndpoint,
+		TokenRevocationEndpoint:     ctx.Issuer() + ctx.TokenRevocationEndpoint,
+		Scopes:                      []string{"openid", "email"},
+		TokenAuthnMethods:           ctx.AuthnMethods,
+		TokenAuthnSigAlgs:           []goidc.SignatureAlgorithm{goidc.SigAlgPS256},
 		TokenRevocationAuthnMethods: ctx.AuthnMethods,
-		TokenRevocationAuthnSigAlgs: []goidc.SignatureAlgorithm{
-			goidc.SigAlgPS256, goidc.SigAlgHS256,
-		},
-		GrantTypes: ctx.GrantTypes,
-		UserInfoSigAlgs: []goidc.SignatureAlgorithm{
-			goidc.SignatureAlgorithm(userInfoKey.Algorithm),
-		},
-		IDTokenSigAlgs: []goidc.SignatureAlgorithm{
-			goidc.SignatureAlgorithm(userInfoKey.Algorithm),
-		},
-		ResponseTypes:              ctx.ResponseTypes,
-		ResponseModes:              ctx.ResponseModes,
-		UserClaimsSupported:        ctx.Claims,
-		ClaimTypesSupported:        ctx.ClaimTypes,
-		SubIdentifierTypes:         ctx.SubIdentifierTypes,
-		IssuerResponseParamEnabled: ctx.IssuerRespParamEnabled,
-		ClaimsParamEnabled:         ctx.ClaimsParamEnabled,
-		AuthDetailsEnabled:         ctx.RAREnabled,
-		AuthDetailTypesSupported:   []goidc.AuthDetailType{"detail_type"},
-		ACRs:                       []goidc.ACR{"0"},
-		DisplayValues: []goidc.DisplayValue{
-			goidc.DisplayValuePage,
-		},
-		DPoPSigAlgs: ctx.DPoPSigAlgs,
+		TokenRevocationAuthnSigAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgPS256},
+		GrantTypes:                  ctx.GrantTypes,
+		UserInfoSigAlgs:             []goidc.SignatureAlgorithm{goidc.SignatureAlgorithm(userInfoKey.Algorithm)},
+		IDTokenSigAlgs:              []goidc.SignatureAlgorithm{goidc.SignatureAlgorithm(userInfoKey.Algorithm)},
+		ResponseTypes:               ctx.ResponseTypes,
+		ResponseModes:               ctx.ResponseModes,
+		UserClaimsSupported:         ctx.Claims,
+		ClaimTypesSupported:         ctx.ClaimTypes,
+		SubIdentifierTypes:          ctx.SubIdentifierTypes,
+		IssuerResponseParamEnabled:  ctx.IssuerRespParamEnabled,
+		ClaimsParamEnabled:          ctx.ClaimsParamEnabled,
+		ACRs:                        []goidc.ACR{"0"},
+		DisplayValues:               []goidc.DisplayValue{goidc.DisplayValuePage},
 	}
 	if diff := cmp.Diff(got, want); diff != "" {
 		t.Error(diff)

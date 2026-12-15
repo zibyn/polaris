@@ -1,8 +1,6 @@
 package goidc
 
 import (
-	"context"
-	"crypto"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,32 +24,6 @@ const (
 	SigAlgPS256 SignatureAlgorithm = jose.PS256
 	SigAlgPS384 SignatureAlgorithm = jose.PS384
 	SigAlgPS512 SignatureAlgorithm = jose.PS512
-)
-
-type KeyEncryptionAlgorithm = jose.KeyAlgorithm
-
-const (
-	KeyEncAlgRSA15   KeyEncryptionAlgorithm = jose.RSA1_5
-	KeyEncRSAOAEP    KeyEncryptionAlgorithm = jose.RSA_OAEP
-	KeyEncRSAOAEP256 KeyEncryptionAlgorithm = jose.RSA_OAEP_256
-)
-
-type ContentEncryptionAlgorithm = jose.ContentEncryption
-
-const (
-	ContentEncAlgA128CBCHS256 ContentEncryptionAlgorithm = jose.A128CBC_HS256
-	ContentEncAlgA192CBCHS384 ContentEncryptionAlgorithm = jose.A192CBC_HS384
-	ContentEncAlgA256CBCHS512 ContentEncryptionAlgorithm = jose.A256CBC_HS512
-	ContentEncAlgA128GCM      ContentEncryptionAlgorithm = jose.A128GCM
-	ContentEncAlgA192GCM      ContentEncryptionAlgorithm = jose.A192GCM
-	ContentEncAlgA256GCM      ContentEncryptionAlgorithm = jose.A256GCM
-)
-
-type CompressionAlgorithm = jose.CompressionAlgorithm
-
-const (
-	CompressionAlgNone    CompressionAlgorithm = jose.NONE
-	CompressionAlgDeflate CompressionAlgorithm = jose.DEFLATE
 )
 
 type JSONWebKey = jose.JSONWebKey
@@ -82,12 +54,6 @@ func (s *JSONWebKeySet) UnmarshalJSON(data []byte) error {
 
 	s.Keys = validKeys
 	return nil
-}
-
-func (jwks JSONWebKeySet) ToJOSE() jose.JSONWebKeySet {
-	return jose.JSONWebKeySet{
-		Keys: jwks.Keys,
-	}
 }
 
 func (jwks JSONWebKeySet) Key(kid string) (JSONWebKey, error) {
@@ -122,6 +88,3 @@ func (jwks JSONWebKeySet) KeyByAlg(alg string) (JSONWebKey, error) {
 
 	return JSONWebKey{}, fmt.Errorf("could not find jwk matching the algorithm %s", alg)
 }
-
-// SignerFunc defines a function type for handling signing operations.
-type SignerFunc func(ctx context.Context, alg SignatureAlgorithm) (kid string, signer crypto.Signer, err error)

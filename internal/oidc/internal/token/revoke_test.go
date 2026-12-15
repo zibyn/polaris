@@ -80,35 +80,6 @@ func TestRevoke(t *testing.T) {
 			},
 		},
 		{
-			name: "jwt access token revocation can revoke the grant when configured",
-			setup: func(t *testing.T) (oidc.Context, queryRequest, *goidc.Client) {
-				ctx, c := setup(t)
-				ctx.TokenRevocationRevokeGrantOnAccessTokenEnabled = true
-
-				now := timeutil.TimestampNow()
-				grant := &goidc.Grant{
-					ID:        "grant_id",
-					CreatedAt: now,
-					ClientID:  c.ID,
-				}
-				if err := ctx.SaveGrant(grant); err != nil {
-					t.Fatalf("SaveGrant() error = %v", err)
-				}
-
-				tknValue := signAccessToken(t, ctx, grant.ID, c.ID, now+60)
-				return ctx, queryRequest{token: tknValue}, c
-			},
-			validate: func(t *testing.T, ctx oidc.Context) {
-				grants := oidctest.Grants(t, ctx)
-				if len(grants) != 1 {
-					t.Fatalf("len(grants) = %d, want 1", len(grants))
-				}
-				if grants[0].RevokedAt == 0 {
-					t.Fatal("expected grant to be revoked")
-				}
-			},
-		},
-		{
 			name: "refresh token revocation revokes the grant",
 			setup: func(t *testing.T) (oidc.Context, queryRequest, *goidc.Client) {
 				ctx, c := setup(t)
@@ -192,35 +163,6 @@ func TestRevoke(t *testing.T) {
 			},
 		},
 		{
-			name: "expired jwt access token returns success and does not revoke grant",
-			setup: func(t *testing.T) (oidc.Context, queryRequest, *goidc.Client) {
-				ctx, c := setup(t)
-				ctx.TokenRevocationRevokeGrantOnAccessTokenEnabled = true
-
-				now := timeutil.TimestampNow()
-				grant := &goidc.Grant{
-					ID:        "grant_id",
-					CreatedAt: now,
-					ClientID:  c.ID,
-				}
-				if err := ctx.SaveGrant(grant); err != nil {
-					t.Fatalf("SaveGrant() error = %v", err)
-				}
-
-				tknValue := signAccessToken(t, ctx, grant.ID, c.ID, now-10)
-				return ctx, queryRequest{token: tknValue}, c
-			},
-			validate: func(t *testing.T, ctx oidc.Context) {
-				grants := oidctest.Grants(t, ctx)
-				if len(grants) != 1 {
-					t.Fatalf("len(grants) = %d, want 1", len(grants))
-				}
-				if grants[0].RevokedAt != 0 {
-					t.Fatal("grant should not be revoked")
-				}
-			},
-		},
-		{
 			name: "expired refresh token returns success and does not mutate state",
 			setup: func(t *testing.T) (oidc.Context, queryRequest, *goidc.Client) {
 				ctx, c := setup(t)
@@ -240,36 +182,6 @@ func TestRevoke(t *testing.T) {
 
 				return ctx, queryRequest{token: refreshToken}, c
 			},
-			validate: func(t *testing.T, ctx oidc.Context) {
-				grants := oidctest.Grants(t, ctx)
-				if len(grants) != 1 {
-					t.Fatalf("len(grants) = %d, want 1", len(grants))
-				}
-				if grants[0].RevokedAt != 0 {
-					t.Fatal("grant should not be revoked")
-				}
-			},
-		},
-		{
-			name: "jwt access token issued to another client is rejected",
-			setup: func(t *testing.T) (oidc.Context, queryRequest, *goidc.Client) {
-				ctx, c := setup(t)
-				ctx.TokenRevocationRevokeGrantOnAccessTokenEnabled = true
-
-				now := timeutil.TimestampNow()
-				grant := &goidc.Grant{
-					ID:        "grant_id",
-					CreatedAt: now,
-					ClientID:  "another_client_id",
-				}
-				if err := ctx.SaveGrant(grant); err != nil {
-					t.Fatalf("SaveGrant() error = %v", err)
-				}
-
-				tknValue := signAccessToken(t, ctx, grant.ID, "another_client_id", now+60)
-				return ctx, queryRequest{token: tknValue}, c
-			},
-			wantErr: goidc.ErrorCodeAccessDenied,
 			validate: func(t *testing.T, ctx oidc.Context) {
 				grants := oidctest.Grants(t, ctx)
 				if len(grants) != 1 {

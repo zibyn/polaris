@@ -3,7 +3,6 @@ package goidc
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -11,36 +10,26 @@ import (
 )
 
 type Configuration struct {
-	Issuer                 string                       `json:"issuer"`
-	AuthorizationEndpoint  string                       `json:"authorization_endpoint"`
-	TokenEndpoint          string                       `json:"token_endpoint"`
-	UserInfoEndpoint       string                       `json:"userinfo_endpoint"`
-	JWKSEndpoint           string                       `json:"jwks_uri,omitempty"`
-	ResponseTypes          []ResponseType               `json:"response_types_supported,omitempty"`
-	ResponseModes          []ResponseMode               `json:"response_modes_supported,omitempty"`
-	GrantTypes             []GrantType                  `json:"grant_types_supported,omitempty"`
-	Scopes                 []string                     `json:"scopes_supported"`
-	UserClaimsSupported    []string                     `json:"claims_supported,omitempty"`
-	ClaimTypesSupported    []ClaimType                  `json:"claim_types_supported,omitempty"`
-	SubIdentifierTypes     []SubIdentifierType          `json:"subject_types_supported,omitempty"`
-	IDTokenSigAlgs         []SignatureAlgorithm         `json:"id_token_signing_alg_values_supported"`
-	IDTokenKeyEncAlgs      []KeyEncryptionAlgorithm     `json:"id_token_encryption_alg_values_supported,omitempty"`
-	IDTokenContentEncAlgs  []ContentEncryptionAlgorithm `json:"id_token_encryption_enc_values_supported,omitempty"`
-	UserInfoKeyEncAlgs     []KeyEncryptionAlgorithm     `json:"userinfo_encryption_alg_values_supported,omitempty"`
-	UserInfoContentEncAlgs []ContentEncryptionAlgorithm `json:"userinfo_encryption_enc_values_supported,omitempty"`
-	UserInfoSigAlgs        []SignatureAlgorithm         `json:"userinfo_signing_alg_values_supported,omitempty"`
-	TokenAuthnMethods      []AuthnMethod                `json:"token_endpoint_auth_methods_supported,omitempty"`
-	TokenAuthnSigAlgs      []SignatureAlgorithm         `json:"token_endpoint_auth_signing_alg_values_supported,omitempty"`
+	Issuer                string               `json:"issuer"`
+	AuthorizationEndpoint string               `json:"authorization_endpoint"`
+	TokenEndpoint         string               `json:"token_endpoint"`
+	UserInfoEndpoint      string               `json:"userinfo_endpoint"`
+	JWKSEndpoint          string               `json:"jwks_uri,omitempty"`
+	ResponseTypes         []ResponseType       `json:"response_types_supported,omitempty"`
+	ResponseModes         []ResponseMode       `json:"response_modes_supported,omitempty"`
+	GrantTypes            []GrantType          `json:"grant_types_supported,omitempty"`
+	Scopes                []string             `json:"scopes_supported"`
+	UserClaimsSupported   []string             `json:"claims_supported,omitempty"`
+	ClaimTypesSupported   []ClaimType          `json:"claim_types_supported,omitempty"`
+	SubIdentifierTypes    []SubIdentifierType  `json:"subject_types_supported,omitempty"`
+	IDTokenSigAlgs        []SignatureAlgorithm `json:"id_token_signing_alg_values_supported"`
+	UserInfoSigAlgs       []SignatureAlgorithm `json:"userinfo_signing_alg_values_supported,omitempty"`
+	TokenAuthnMethods     []AuthnMethod        `json:"token_endpoint_auth_methods_supported,omitempty"`
+	TokenAuthnSigAlgs     []SignatureAlgorithm `json:"token_endpoint_auth_signing_alg_values_supported,omitempty"`
 	// RequestURIParamSupported is always false; Discovery defaults it to true when omitted.
 	RequestURIParamSupported          bool                  `json:"request_uri_parameter_supported"`
 	IssuerResponseParamEnabled        bool                  `json:"authorization_response_iss_parameter_supported,omitempty"`
 	ClaimsParamEnabled                bool                  `json:"claims_parameter_supported,omitempty"`
-	AuthDetailsEnabled                bool                  `json:"authorization_details_supported,omitempty"`
-	AuthDetailTypesSupported          []AuthDetailType      `json:"authorization_details_types_supported,omitempty"`
-	DPoPSigAlgs                       []SignatureAlgorithm  `json:"dpop_signing_alg_values_supported,omitempty"`
-	TokenIntrospectionEndpoint        string                `json:"introspection_endpoint,omitempty"`
-	TokenIntrospectionAuthnMethods    []AuthnMethod         `json:"introspection_endpoint_auth_methods_supported,omitempty"`
-	TokenIntrospectionAuthnSigAlgs    []SignatureAlgorithm  `json:"introspection_endpoint_auth_signing_alg_values_supported,omitempty"`
 	TokenRevocationEndpoint           string                `json:"revocation_endpoint,omitempty"`
 	TokenRevocationAuthnMethods       []AuthnMethod         `json:"revocation_endpoint_auth_methods_supported,omitempty"`
 	TokenRevocationAuthnSigAlgs       []SignatureAlgorithm  `json:"revocation_endpoint_auth_signing_alg_values_supported,omitempty"`
@@ -89,15 +78,6 @@ type RefreshTokenManager interface {
 	GrantByRefreshToken(context.Context, string) (*Grant, error)
 }
 
-// OpaqueTokenManager stores and retrieves opaque access tokens.
-// It is only required when opaque tokens are enabled.
-type OpaqueTokenManager interface {
-	SaveToken(context.Context, *Token) error
-	// Token returns the token identified by id.
-	// It must return [ErrNotFound] when the token does not exist.
-	Token(context.Context, string) (*Token, error)
-}
-
 type JWKSFunc func(context.Context) (JSONWebKeySet, error)
 
 type GrantType string
@@ -106,27 +86,16 @@ const (
 	GrantClientCredentials GrantType = "client_credentials"
 	GrantAuthorizationCode GrantType = "authorization_code"
 	GrantRefreshToken      GrantType = "refresh_token"
-	GrantImplicit          GrantType = "implicit"
 )
 
 type ResponseType string
 
 const (
-	ResponseTypeCode                   ResponseType = "code"
-	ResponseTypeIDToken                ResponseType = "id_token"
-	ResponseTypeToken                  ResponseType = "token"
-	ResponseTypeCodeAndIDToken         ResponseType = "code id_token"
-	ResponseTypeCodeAndToken           ResponseType = "code token"
-	ResponseTypeIDTokenAndToken        ResponseType = "id_token token"
-	ResponseTypeCodeAndIDTokenAndToken ResponseType = "code id_token token"
+	ResponseTypeCode ResponseType = "code"
 )
 
 func (rt ResponseType) Contains(responseType ResponseType) bool {
 	return slices.Contains(strings.Split(string(rt), " "), string(responseType))
-}
-
-func (rt ResponseType) IsImplicit() bool {
-	return rt.Contains(ResponseTypeIDToken) || rt.Contains(ResponseTypeToken)
 }
 
 type ResponseMode string
@@ -137,26 +106,19 @@ const (
 	ResponseModeFormPost ResponseMode = "form_post"
 	// Redirectless response modes. These are not part of the official specification,
 	// so use them with caution and only in controlled or experimental environments.
-	ResponseModeJSON ResponseMode = "json"
 )
 
 func (rm ResponseMode) IsQuery() bool {
 	return rm == ResponseModeQuery
 }
 
-func (rm ResponseMode) IsJSON() bool {
-	return rm == ResponseModeJSON
-}
-
 type AuthnMethod string
 
 const (
-	AuthnMethodNone           AuthnMethod = "none"
-	AuthnMethodSecretBasic    AuthnMethod = "client_secret_basic"
-	AuthnMethodSecretPost     AuthnMethod = "client_secret_post"
-	AuthnMethodSecretJWT      AuthnMethod = "client_secret_jwt"
-	AuthnMethodPrivateKeyJWT  AuthnMethod = "private_key_jwt"
-	AuthnMethodAttestationJWT AuthnMethod = "attest_jwt_client_auth"
+	AuthnMethodNone          AuthnMethod = "none"
+	AuthnMethodSecretBasic   AuthnMethod = "client_secret_basic"
+	AuthnMethodSecretPost    AuthnMethod = "client_secret_post"
+	AuthnMethodPrivateKeyJWT AuthnMethod = "private_key_jwt"
 )
 
 type ClientAssertionType string
@@ -169,10 +131,6 @@ type TokenType string
 
 const (
 	TokenTypeBearer TokenType = "Bearer"
-	TokenTypeDPoP   TokenType = "DPoP"
-	// TokenTypeNotApplicable indicates the issued token is not an access token or
-	// usable as an access token.
-	TokenTypeNotApplicable TokenType = "N_A"
 )
 
 const (
@@ -208,14 +166,7 @@ const (
 	ClaimUpdatedAt           string = "updated_at"
 	ClaimNickname            string = "nickname"
 	ClaimFamilyName          string = "family_name"
-	ClaimAuthDetails         string = "authorization_details"
-	ClaimAccessTokenHash     string = "at_hash"
-	ClaimAuthzCodeHash       string = "c_hash"
-	ClaimStateHash           string = "s_hash"
-	ClaimRefreshTokenHash    string = "urn:openid:params:jwt:claim:rt_hash" //nolint:gosec
 	ClaimGrantID             string = "grant_id"
-	ClaimConfirmation        string = "cnf"
-	ClaimJWK                 string = "jwk"
 )
 
 type KeyUsage string
@@ -252,23 +203,12 @@ const (
 	ApplicationTypeNative ApplicationType = "native"
 )
 
-const (
-	HeaderDPoP string = "DPoP"
-)
-
 type Status string
 
 const (
 	StatusSuccess Status = "success"
 	StatusPending Status = "pending"
 	StatusFailure Status = "failure"
-)
-
-type TokenFormat string
-
-const (
-	TokenFormatJWT    TokenFormat = "jwt"
-	TokenFormatOpaque TokenFormat = "opaque"
 )
 
 // AMR defines a type for authentication method references.
@@ -313,13 +253,6 @@ const (
 	ClaimTypeNormal      ClaimType = "normal"
 	ClaimTypeAggregated  ClaimType = "aggregated"
 	ClaimTypeDistributed ClaimType = "distributed"
-)
-
-type TokenTypeHint string
-
-const (
-	TokenHintAccess  TokenTypeHint = "access_token"
-	TokenHintRefresh TokenTypeHint = "refresh_token"
 )
 
 // ACR defines a type for authentication context references.
@@ -383,25 +316,6 @@ func NewScope(scope string) Scope {
 	}
 }
 
-// NewDynamicScope creates a scope with custom logic that will be used to validate
-// the scopes requested by the client.
-//
-//	dynamicScope := NewDynamicScope(
-//		"payment",
-//		func(requestedScope string) bool {
-//			return strings.HasPrefix(requestedScope, "payment:")
-//		},
-//	)
-//
-//	// This results in true.
-//	dynamicScope.Matches("payment:30")
-func NewDynamicScope(scope string, matchingFunc MatchScopeFunc) Scope {
-	return Scope{
-		ID:      scope,
-		Matches: matchingFunc,
-	}
-}
-
 // ConsumeJTIFunc defines a function to verify when a JTI is safe to use.
 type ConsumeJTIFunc func(context.Context, string) error
 
@@ -417,9 +331,6 @@ type RefreshTokenShouldIssueFunc func(context.Context, *Client, *Grant) bool
 // executed when issuing access tokens.
 type TokenOptionsFunc func(context.Context, *Grant, *Client) TokenOptions
 
-// OpaqueTokenFunc defines how opaque access token identifiers are generated.
-type OpaqueTokenFunc func(context.Context, *Grant) string
-
 // IDTokenClaimsFunc defines a function that returns additional claims to include
 // in the ID token. It is called at ID token issuance time.
 type IDTokenClaimsFunc func(context.Context, *Grant) map[string]any
@@ -434,22 +345,13 @@ type TokenClaimsFunc func(context.Context, *Token, *Grant) map[string]any
 
 // TokenOptions defines a template for generating access tokens.
 type TokenOptions struct {
-	Format       TokenFormat
 	LifetimeSecs int
 	JWTSigAlg    SignatureAlgorithm
 }
 
 func NewJWTTokenOptions(alg SignatureAlgorithm, lifetimeSecs int) TokenOptions {
 	return TokenOptions{
-		Format:       TokenFormatJWT,
 		JWTSigAlg:    alg,
-		LifetimeSecs: lifetimeSecs,
-	}
-}
-
-func NewOpaqueTokenOptions(lifetimeSecs int) TokenOptions {
-	return TokenOptions{
-		Format:       TokenFormatOpaque,
 		LifetimeSecs: lifetimeSecs,
 	}
 }
@@ -491,78 +393,6 @@ func NewPolicy(id string, setupFunc SetupAuthnFunc, authnFunc AuthnFunc) AuthnPo
 	}
 }
 
-type TokenConfirmation struct {
-	JWKThumbprint string `json:"jkt,omitempty"`
-}
-
-type TokenInfo struct {
-	// GrantID is the ID of the grant associated to token.
-	GrantID           string       `json:"grant_id,omitempty"`
-	IsActive          bool         `json:"active"`
-	Type              TokenType    `json:"token_type,omitempty"`
-	Scopes            string       `json:"scope,omitempty"`
-	AuthDetails       []AuthDetail `json:"authorization_details,omitempty"`
-	ResourceAudiences Resources    `json:"aud,omitempty"`
-	ClientID          string       `json:"client_id,omitempty"`
-	Subject           string       `json:"sub,omitempty"`
-	// [RFC 7662 §2.2] Username is a human-readable identifier for the resource owner.
-	Username         string             `json:"username,omitempty"`
-	Issuer           string             `json:"iss,omitempty"`
-	IssuedAt         int                `json:"iat,omitempty"`
-	NotBefore        int                `json:"nbf,omitempty"`
-	ExpiresAt        int                `json:"exp,omitempty"`
-	Confirmation     *TokenConfirmation `json:"cnf,omitempty"`
-	AdditionalClaims map[string]any     `json:"-"`
-}
-
-func (ti *TokenInfo) UnmarshalJSON(data []byte) error {
-	type tokenInfo TokenInfo
-	if err := json.Unmarshal(data, (*tokenInfo)(ti)); err != nil {
-		return err
-	}
-
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-
-	t := reflect.TypeFor[tokenInfo]()
-	for i := range t.NumField() {
-		tag := t.Field(i).Tag.Get("json")
-		if name, _, _ := strings.Cut(tag, ","); name != "" && name != "-" {
-			delete(raw, name)
-		}
-	}
-
-	if len(raw) > 0 {
-		ti.AdditionalClaims = raw
-	}
-
-	return nil
-}
-
-func (ti TokenInfo) MarshalJSON() ([]byte, error) {
-	if !ti.IsActive {
-		return json.Marshal(map[string]any{"active": false})
-	}
-
-	type tokenInfo TokenInfo
-	attributesBytes, err := json.Marshal(tokenInfo(ti))
-	if err != nil {
-		return nil, err
-	}
-
-	var rawValues map[string]any
-	if err := json.Unmarshal(attributesBytes, &rawValues); err != nil {
-		return nil, err
-	}
-	delete(rawValues, "grant_id")
-	// Inline the additional claims.
-	maps.Copy(rawValues, ti.AdditionalClaims)
-
-	return json.Marshal(rawValues)
-}
-
 type AuthorizationParameters struct {
 	RequestURI              string              `json:"request_uri,omitempty"`
 	RequestObject           string              `json:"request,omitempty"`
@@ -579,9 +409,6 @@ type AuthorizationParameters struct {
 	Display                 DisplayValue        `json:"display,omitempty"`
 	ACRValues               string              `json:"acr_values,omitempty"`
 	Claims                  *ClaimsObject       `json:"claims,omitempty"`
-	AuthDetails             []AuthDetail        `json:"authorization_details,omitempty"`
-	Resources               Resources           `json:"resource,omitempty"`
-	DPoPJKT                 string              `json:"dpop_jkt,omitempty"`
 	LoginHint               string              `json:"login_hint,omitempty"`
 	LoginHintToken          string              `json:"login_hint_token,omitempty"`
 	IDTokenHint             string              `json:"id_token_hint,omitempty"`
@@ -619,56 +446,9 @@ func (a Audiences) MarshalJSON() ([]byte, error) {
 	return json.Marshal([]string(a))
 }
 
-// ResourceIndicator identifies a target resource the client intends to access.
-type ResourceIndicator = string
-
-// Resources is an alias for [Audiences] used in resource indicator contexts.
-type Resources = Audiences
-
 type ClaimsObject struct {
 	UserInfo map[string]ClaimObjectInfo `json:"userinfo"`
 	IDToken  map[string]ClaimObjectInfo `json:"id_token"`
-}
-
-// UserInfoEssentials returns all the essentials claims requested by the client
-// to be returned in the userinfo endpoint.
-func (claims ClaimsObject) UserInfoEssentials() []string {
-	return essentials(claims.UserInfo)
-}
-
-// IDTokenEssentials returns all the essentials claims requested by the client
-// to be returned in the ID token.
-func (claims ClaimsObject) IDTokenEssentials() []string {
-	return essentials(claims.IDToken)
-}
-
-// UserInfoClaim returns the claim object info if present.
-func (claims ClaimsObject) UserInfoClaim(claimName string) (ClaimObjectInfo, bool) {
-	return claim(claimName, claims.UserInfo)
-}
-
-// IDTokenClaim returns the claim object info if present.
-func (claims ClaimsObject) IDTokenClaim(claimName string) (ClaimObjectInfo, bool) {
-	return claim(claimName, claims.IDToken)
-}
-
-func claim(claim string, claims map[string]ClaimObjectInfo) (ClaimObjectInfo, bool) {
-	for name, claimInfo := range claims {
-		if name == claim {
-			return claimInfo, true
-		}
-	}
-	return ClaimObjectInfo{}, false
-}
-
-func essentials(claims map[string]ClaimObjectInfo) []string {
-	var essentialClaims []string
-	for name, claim := range claims {
-		if claim.IsEssential {
-			essentialClaims = append(essentialClaims, name)
-		}
-	}
-	return essentialClaims
 }
 
 type ClaimObjectInfo struct {
@@ -677,54 +457,7 @@ type ClaimObjectInfo struct {
 	Values      []string `json:"values"`
 }
 
-type AuthDetailType string
-
-const (
-	AuthDetailTypeOpenIDCredential AuthDetailType = "openid_credential" //nolint:gosec
-)
-
-type RARValidateDetailFunc func(context.Context, AuthDetail) error
-
-// RARCompareDetailsFunc defines a function used in authorization_code and
-// refresh_token grant types to validate that the requested authorization details
-// are consistent with the granted ones.
-type RARCompareDetailsFunc func(ctx context.Context, requested, granted []AuthDetail) error
-
-// AuthDetail represents an authorization details as a map.
-// It is a map instead of a struct, because its fields vary a lot depending on
-// the use case.
-type AuthDetail map[string]any
-
-func (d AuthDetail) Type() AuthDetailType {
-	value, ok := d["type"]
-	if !ok {
-		return ""
-	}
-	typ, _ := value.(string)
-	return AuthDetailType(typ)
-}
-
-func (d AuthDetail) Locations() []string {
-	value, ok := d["locations"]
-	if !ok {
-		return nil
-	}
-	rawLocs, ok := value.([]any)
-	if !ok {
-		return nil
-	}
-	var locs []string
-	for _, rawLoc := range rawLocs {
-		if loc, ok := rawLoc.(string); ok {
-			locs = append(locs, loc)
-		}
-	}
-	return locs
-}
-
 type IsClientAllowedFunc func(context.Context, *Client) bool
-
-type IsClientAllowedTokenIntrospectionFunc func(context.Context, *Client, TokenInfo) bool
 
 type PairwiseSubjectFunc func(ctx context.Context, sub string, client *Client) string
 
@@ -766,24 +499,6 @@ type HandleClientFunc func(context.Context, *Client) error
 
 type RenderFunc func(http.ResponseWriter, *http.Request) error
 
-// AttestationIssuer identifies a trusted issuer for attestation-based client
-// authentication.
-//
-// It is used with the attestation-based client authentication method defined by
-// the OAuth client attestation RFC.
-type AttestationIssuer struct {
-	// Issuer is the expected attestation JWT issuer identifier.
-	Issuer string
-	// JWKSURI is the issuer's JWKS endpoint. When set, it is used instead of
-	// JWKSFunc.
-	JWKSURI string
-	// JWKSFunc returns the issuer's JWKS when JWKSURI is not set.
-	JWKSFunc JWKSFunc
-	// SigAlgs overrides the default supported signature algorithms
-	// when parsing attestation JWTs from this issuer.
-	SigAlgs []SignatureAlgorithm
-}
-
 // IDToken represents a parsed and validated OpenID Connect ID Token.
 type IDToken struct {
 	Subject   string    `json:"sub"`
@@ -796,9 +511,6 @@ type IDToken struct {
 	AuthTime         int            `json:"auth_time,omitempty"`
 	ACR              ACR            `json:"acr,omitempty"`
 	AMRs             []AMR          `json:"amr,omitempty"`
-	AccessTokenHash  string         `json:"at_hash,omitempty"`
-	CodeHash         string         `json:"c_hash,omitempty"`
-	StateHash        string         `json:"s_hash,omitempty"`
 	AdditionalClaims map[string]any `json:"-"`
 }
 

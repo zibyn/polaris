@@ -9,9 +9,7 @@ import (
 )
 
 func RegisterHandlers(router *http.ServeMux, config *oidc.Configuration, middlewares ...goidc.MiddlewareFunc) {
-	if slices.ContainsFunc(config.GrantTypes, func(gt goidc.GrantType) bool {
-		return gt == goidc.GrantAuthorizationCode || gt == goidc.GrantImplicit
-	}) {
+	if slices.Contains(config.GrantTypes, goidc.GrantAuthorizationCode) {
 		router.Handle("GET "+config.EndpointPrefix+config.AuthorizationEndpoint,
 			goidc.ApplyMiddlewares(oidc.Handler(config, handler), middlewares...))
 		router.Handle("POST "+config.EndpointPrefix+config.AuthorizationEndpoint,

@@ -128,38 +128,34 @@ func New(ctx context.Context, pool *pgxpool.Pool, keyring *crypt.Keyring, issuer
 	s.store = store
 	store.Scopes = strings.Join([]string{goidc.ScopeOpenID.ID, goidc.ScopeOfflineAccess.ID, goidc.ScopePhone.ID, goidc.ScopeEmail.ID,
 		goidc.ScopeProfile.ID, goidc.ScopeAddress.ID}, " ")
-	op, err := oidcop.New(
-		oidcop.Config{
-			Issuer:      issuer,
-			Manager:     store,
-			JWKS:        oidcstore.NewKeys(pool, keyring).JWKS,
-			IDTokenAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
-		},
-		oidcop.WithScopes(goidc.ScopeOpenID, goidc.ScopeOfflineAccess, goidc.ScopePhone, goidc.ScopeEmail, goidc.ScopeProfile,
-			goidc.ScopeAddress),
-		oidcop.WithClaims(goidc.ClaimPhoneNumber, goidc.ClaimPhoneNumberVerified, goidc.ClaimEmail, goidc.ClaimEmailVerified,
+	op, err := oidcop.New(oidcop.Config{
+		Issuer:              issuer,
+		JWKS:                oidcstore.NewKeys(pool, keyring).JWKS,
+		IDTokenAlgs:         []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
+		GrantManager:        store,
+		ClientManager:       store,
+		AuthManager:         store,
+		RefreshTokenManager: store,
+		LogoutManager:       store,
+		Scopes: []goidc.Scope{goidc.ScopeOpenID, goidc.ScopeOfflineAccess, goidc.ScopePhone, goidc.ScopeEmail, goidc.ScopeProfile,
+			goidc.ScopeAddress},
+		Claims: []string{goidc.ClaimPhoneNumber, goidc.ClaimPhoneNumberVerified, goidc.ClaimEmail, goidc.ClaimEmailVerified,
 			goidc.ClaimName, goidc.ClaimGivenName, goidc.ClaimFamilyName, goidc.ClaimMiddleName, goidc.ClaimNickname,
 			goidc.ClaimPreferredUsername, goidc.ClaimProfile, goidc.ClaimPicture, goidc.ClaimWebsite, goidc.ClaimGender,
-			goidc.ClaimBirthdate, goidc.ClaimZoneInfo, goidc.ClaimLocale, goidc.ClaimUpdatedAt, goidc.ClaimAddress),
-		oidcop.WithNoneAuthn(),
-		oidcop.WithSecretBasicAuthn(),
-		oidcop.WithSecretPostAuthn(),
-		oidcop.WithPrivateKeyJWTAuthn(goidc.SigAlgRS256, goidc.SigAlgES256),
-		oidcop.WithClientManager(store),
-		oidcop.WithClientSecretVerifier(oidcstore.VerifyClientSecret),
-		oidcop.WithJTIConsumer(store.ConsumeJTI),
-		oidcop.WithAuthCodeGrant(
-			oidcop.AuthCodeGrantConfig{Manager: store, ResponseTypes: []goidc.ResponseType{goidc.ResponseTypeCode}},
-			oidcop.WithPKCE([]goidc.CodeChallengeMethod{goidc.CodeChallengeMethodSHA256}),
-			oidcop.WithIssuerResponseParameter(),
-			oidcop.WithAuthorizationChallengeEndpoint(ChallengePath),
-			oidcop.WithAuthPolicies(goidc.NewPolicy("password",
-				func(*http.Request, *goidc.AuthnSession, *goidc.Client) bool { return true },
-				s.authenticate)),
-		),
-		oidcop.WithRefreshTokenGrant(store, oidcop.WithRefreshTokenRotation()),
+			goidc.ClaimBirthdate, goidc.ClaimZoneInfo, goidc.ClaimLocale, goidc.ClaimUpdatedAt, goidc.ClaimAddress},
+		AuthnMethods:                   []goidc.AuthnMethod{goidc.AuthnMethodNone, goidc.AuthnMethodSecretBasic, goidc.AuthnMethodSecretPost, goidc.AuthnMethodPrivateKeyJWT},
+		PrivateKeyJWTSigAlgs:           []goidc.SignatureAlgorithm{goidc.SigAlgRS256, goidc.SigAlgES256},
+		ClientSecretVerifier:           oidcstore.VerifyClientSecret,
+		JTIConsumer:                    store.ConsumeJTI,
+		PKCEChallengeMethods:           []goidc.CodeChallengeMethod{goidc.CodeChallengeMethodSHA256},
+		IssuerResponseParam:            true,
+		AuthorizationChallengeEndpoint: ChallengePath,
+		AuthPolicies: []goidc.AuthnPolicy{goidc.NewPolicy("password",
+			func(*http.Request, *goidc.AuthnSession, *goidc.Client) bool { return true },
+			s.authenticate)},
+		RefreshTokenRotation: true,
 		// A User whose Roles were all taken away cannot renew forever.
-		oidcop.WithGrantHandler(func(ctx context.Context, typ goidc.GrantType, g *goidc.Grant) error {
+		GrantHandler: func(ctx context.Context, typ goidc.GrantType, g *goidc.Grant) error {
 			if typ != goidc.GrantRefreshToken {
 				return nil
 			}
@@ -167,18 +163,18 @@ func New(ctx context.Context, pool *pgxpool.Pool, keyring *crypt.Keyring, issuer
 				return err
 			}
 			return goidc.NewError(goidc.ErrorCodeInvalidGrant, errNoRole)
-		}),
+		},
 		// Only an M2M Application advertises this grant; it mints a token for
 		// the Application itself (ADR 0015).
-		oidcop.WithClientCredentialsGrant(),
+		ClientCredentialsGrant: true,
 		// Access tokens are JWTs and not stored: revoking one does nothing,
 		// and they lapse within AccessTokenTTL.
-		oidcop.WithTokenRevocation(func(context.Context, *goidc.Client) bool { return true }),
-		oidcop.WithTokenOptions(func(context.Context, *goidc.Grant, *goidc.Client) goidc.TokenOptions {
+		TokenRevocation: true,
+		TokenOptions: func(context.Context, *goidc.Grant, *goidc.Client) goidc.TokenOptions {
 			return goidc.NewJWTTokenOptions(goidc.SigAlgRS256, int(oidcstore.AccessTokenTTL/time.Second))
-		}),
-		oidcop.WithTokenClaims(s.audience),
-		oidcop.WithIDTokenClaims(func(ctx context.Context, g *goidc.Grant) map[string]any {
+		},
+		TokenClaims: s.audience,
+		IDTokenClaims: func(ctx context.Context, g *goidc.Grant) map[string]any {
 			claims := s.userClaims(ctx, g)
 			claims[goidc.ClaimAuthTime] = g.Store[storeAuthTime]
 			claims[goidc.ClaimAMR] = g.Store[storeAMR]
@@ -187,21 +183,20 @@ func New(ctx context.Context, pool *pgxpool.Pool, keyring *crypt.Keyring, issuer
 				claims["sid"] = sid
 			}
 			return claims
-		}),
-		oidcop.WithUserInfoClaims(s.userClaims),
-		oidcop.WithLogout(oidcop.LogoutConfig{
-			Manager: store,
-			HandleFunc: func(w http.ResponseWriter, r *http.Request, ls *goidc.LogoutSession) error {
-				s.page(w, r, ls.UILocales, ls.ClientID, http.StatusOK, "message", "已退出登录")
-				return nil
-			},
-		}, oidcop.WithLogoutPolicies(goidc.NewLogoutPolicy("session",
+		},
+		UserInfoClaims: s.userClaims,
+		LogoutPolicies: []goidc.LogoutPolicy{goidc.NewLogoutPolicy("session",
 			func(*http.Request, *goidc.LogoutSession) bool { return true },
-			s.logout)), oidcop.WithBackChannelLogout()),
-		oidcop.WithTokenHandler(countToken),
-		oidcop.WithErrorRenderer(s.renderError),
-		oidcop.WithErrorHandler(func(_ context.Context, err error) { slog.Info("oidc", "err", err) }),
-	)
+			s.logout)},
+		HandlePostLogout: func(w http.ResponseWriter, r *http.Request, ls *goidc.LogoutSession) error {
+			s.page(w, r, ls.UILocales, ls.ClientID, http.StatusOK, "message", "已退出登录")
+			return nil
+		},
+		BackChannelLogout: true,
+		TokenHandler:      countToken,
+		ErrorRenderer:     s.renderError,
+		ErrorHandler:      func(_ context.Context, err error) { slog.Info("oidc", "err", err) },
+	})
 	if err != nil {
 		return nil, err
 	}

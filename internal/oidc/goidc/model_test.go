@@ -12,9 +12,6 @@ import (
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 )
 
-// TestResponseTypeContains verifies that ResponseType.Contains correctly
-// identifies individual response types within a composite value
-// (OIDC Core §3, OAuth 2.0 Multiple Response Type Encoding).
 func TestResponseTypeContains(t *testing.T) {
 	testCases := []struct {
 		name     string
@@ -23,41 +20,13 @@ func TestResponseTypeContains(t *testing.T) {
 		want     bool
 	}{
 		{"code in code", goidc.ResponseTypeCode, goidc.ResponseTypeCode, true},
-		{"code in code id_token", goidc.ResponseTypeCodeAndIDToken, goidc.ResponseTypeCode, true},
-		{"id_token in code id_token", goidc.ResponseTypeCodeAndIDToken, goidc.ResponseTypeIDToken, true},
-		{"token not in code", goidc.ResponseTypeCode, goidc.ResponseTypeToken, false},
-		{"token in code token", goidc.ResponseTypeCodeAndToken, goidc.ResponseTypeToken, true},
+		{"id_token not in code", goidc.ResponseTypeCode, goidc.ResponseType("id_token"), false},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.rt.Contains(tc.contains); got != tc.want {
 				t.Errorf("Contains(%s) = %t, want %t", tc.contains, got, tc.want)
-			}
-		})
-	}
-}
-
-// TestResponseTypeIsImplicit verifies that implicit response types are correctly
-// identified (OIDC Core §3.2, §3.3).
-func TestResponseTypeIsImplicit(t *testing.T) {
-	testCases := []struct {
-		rt   goidc.ResponseType
-		want bool
-	}{
-		{goidc.ResponseTypeCode, false},
-		{goidc.ResponseTypeIDToken, true},
-		{goidc.ResponseTypeToken, true},
-		{goidc.ResponseTypeCodeAndIDToken, true},
-		{goidc.ResponseTypeCodeAndToken, true},
-		{goidc.ResponseTypeIDTokenAndToken, true},
-		{goidc.ResponseTypeCodeAndIDTokenAndToken, true},
-	}
-
-	for _, tc := range testCases {
-		t.Run(string(tc.rt), func(t *testing.T) {
-			if got := tc.rt.IsImplicit(); got != tc.want {
-				t.Errorf("IsImplicit() = %t, want %t", got, tc.want)
 			}
 		})
 	}
@@ -82,56 +51,6 @@ func TestResponseModeIsQuery(t *testing.T) {
 	}
 }
 
-func TestResponseModeIsJSON(t *testing.T) {
-	testCases := []struct {
-		rm   goidc.ResponseMode
-		want bool
-	}{
-		{goidc.ResponseModeJSON, true},
-		{goidc.ResponseModeQuery, false},
-	}
-
-	for _, tc := range testCases {
-		t.Run(string(tc.rm), func(t *testing.T) {
-			if got := tc.rm.IsJSON(); got != tc.want {
-				t.Errorf("IsJSON() = %t, want %t", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestAuthorizationDetailType(t *testing.T) {
-	testCases := []struct {
-		name   string
-		detail goidc.AuthDetail
-		want   goidc.AuthDetailType
-	}{
-		{
-			"with type",
-			goidc.AuthDetail{"type": "payment", "amount": 100},
-			"payment",
-		},
-		{
-			"missing type",
-			goidc.AuthDetail{"amount": 100},
-			"",
-		},
-		{
-			"non-string type",
-			goidc.AuthDetail{"type": 123},
-			"",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.detail.Type(); got != tc.want {
-				t.Errorf("Type() = %s, want %s", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestNewScope(t *testing.T) {
 	// Given.
 	scope := goidc.NewScope("openid")
@@ -148,32 +67,11 @@ func TestNewScope(t *testing.T) {
 	}
 }
 
-func TestNewDynamicScope(t *testing.T) {
-	// Given.
-	scope := goidc.NewDynamicScope("payment", func(requested string) bool {
-		return len(requested) > 8 && requested[:8] == "payment:"
-	})
-
-	// Then.
-	if scope.ID != "payment" {
-		t.Errorf("ID = %s, want payment", scope.ID)
-	}
-	if !scope.Matches("payment:100") {
-		t.Error("Matches(\"payment:100\") = false, want true")
-	}
-	if scope.Matches("payment") {
-		t.Error("Matches(\"payment\") = true, want false")
-	}
-}
-
 func TestNewJWTTokenOptions(t *testing.T) {
 	// When.
 	opts := goidc.NewJWTTokenOptions(goidc.SigAlgRS256, 3600)
 
 	// Then.
-	if opts.Format != goidc.TokenFormatJWT {
-		t.Errorf("Format = %s, want %s", opts.Format, goidc.TokenFormatJWT)
-	}
 	if opts.JWTSigAlg != goidc.SigAlgRS256 {
 		t.Errorf("JWTSigAlg = %s, want %s", opts.JWTSigAlg, goidc.SigAlgRS256)
 	}
@@ -182,188 +80,8 @@ func TestNewJWTTokenOptions(t *testing.T) {
 	}
 }
 
-func TestNewOpaqueTokenOptions(t *testing.T) {
-	// When.
-	opts := goidc.NewOpaqueTokenOptions(600)
-
-	// Then.
-	if opts.Format != goidc.TokenFormatOpaque {
-		t.Errorf("Format = %s, want %s", opts.Format, goidc.TokenFormatOpaque)
-	}
-	if opts.LifetimeSecs != 600 {
-		t.Errorf("LifetimeSecs = %d, want 600", opts.LifetimeSecs)
-	}
-}
-
-// TestResourcesUnmarshalJSON_SingleValue validates that the resource parameter
-// can be deserialized from a single string value (RFC 8707 §2).
-func TestResourcesUnmarshalJSON_SingleValue(t *testing.T) {
-	// Given.
-	data := []byte(`"https://api.example.com"`)
-
-	// When.
-	var resources goidc.Resources
-	if err := json.Unmarshal(data, &resources); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Then.
-	want := goidc.Resources{"https://api.example.com"}
-	if diff := cmp.Diff(resources, want); diff != "" {
-		t.Error(diff)
-	}
-}
-
-// TestResourcesUnmarshalJSON_Array validates that the resource parameter
-// can be deserialized from an array (RFC 8707 §2).
-func TestResourcesUnmarshalJSON_Array(t *testing.T) {
-	// Given.
-	data := []byte(`["https://api1.example.com","https://api2.example.com"]`)
-
-	// When.
-	var resources goidc.Resources
-	if err := json.Unmarshal(data, &resources); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Then.
-	want := goidc.Resources{"https://api1.example.com", "https://api2.example.com"}
-	if diff := cmp.Diff(resources, want); diff != "" {
-		t.Error(diff)
-	}
-}
-
-func TestResourcesMarshalJSON_SingleValue(t *testing.T) {
-	// Given.
-	resources := goidc.Resources{"https://api.example.com"}
-
-	// When.
-	data, err := json.Marshal(resources)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Then.
-	if string(data) != `"https://api.example.com"` {
-		t.Errorf("json = %s, want single string", string(data))
-	}
-}
-
-func TestResourcesMarshalJSON_Array(t *testing.T) {
-	// Given.
-	resources := goidc.Resources{"https://api1.example.com", "https://api2.example.com"}
-
-	// When.
-	data, err := json.Marshal(resources)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Then.
-	if string(data) != `["https://api1.example.com","https://api2.example.com"]` {
-		t.Errorf("json = %s, want array", string(data))
-	}
-}
-
 // TestClaimsObjectEssentials verifies extraction of essential claims
 // (OIDC Core §5.5.1).
-func TestClaimsObjectEssentials(t *testing.T) {
-	// Given.
-	claims := goidc.ClaimsObject{
-		IDToken: map[string]goidc.ClaimObjectInfo{
-			"auth_time": {IsEssential: true},
-			"acr":       {IsEssential: true, Values: []string{"urn:mace:incommon:iap:silver"}},
-			"sub":       {IsEssential: false},
-		},
-		UserInfo: map[string]goidc.ClaimObjectInfo{
-			"email":          {IsEssential: true},
-			"email_verified": {IsEssential: false},
-		},
-	}
-
-	// When.
-	idTokenEssentials := claims.IDTokenEssentials()
-	userInfoEssentials := claims.UserInfoEssentials()
-
-	// Then.
-	if len(idTokenEssentials) != 2 {
-		t.Errorf("len(IDTokenEssentials) = %d, want 2", len(idTokenEssentials))
-	}
-	if len(userInfoEssentials) != 1 {
-		t.Errorf("len(UserInfoEssentials) = %d, want 1", len(userInfoEssentials))
-	}
-}
-
-// TestClaimsObjectClaim verifies claim lookup by name (OIDC Core §5.5).
-func TestClaimsObjectClaim(t *testing.T) {
-	// Given.
-	claims := goidc.ClaimsObject{
-		IDToken: map[string]goidc.ClaimObjectInfo{
-			"acr": {IsEssential: true, Values: []string{"urn:mace:incommon:iap:silver"}},
-		},
-		UserInfo: map[string]goidc.ClaimObjectInfo{
-			"email": {IsEssential: true},
-		},
-	}
-
-	// When.
-	acrClaim, acrOK := claims.IDTokenClaim("acr")
-	_, missingOK := claims.IDTokenClaim("sub")
-	emailClaim, emailOK := claims.UserInfoClaim("email")
-
-	// Then.
-	if !acrOK {
-		t.Error("IDTokenClaim(\"acr\") not found")
-	}
-	if !acrClaim.IsEssential {
-		t.Error("acr claim should be essential")
-	}
-	if missingOK {
-		t.Error("IDTokenClaim(\"sub\") should not be found")
-	}
-	if !emailOK {
-		t.Error("UserInfoClaim(\"email\") not found")
-	}
-	if !emailClaim.IsEssential {
-		t.Error("email claim should be essential")
-	}
-}
-
-// TestTokenInfoMarshalJSON verifies that additional token claims are inlined
-// in the JSON output (RFC 7662 §2.2).
-func TestTokenInfoMarshalJSON(t *testing.T) {
-	// Given.
-	info := goidc.TokenInfo{
-		IsActive: true,
-		ClientID: "client1",
-		AdditionalClaims: map[string]any{
-			"custom_claim": "custom_value",
-		},
-	}
-
-	// When.
-	data, err := json.Marshal(info)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	// Then.
-	var result map[string]any
-	if err := json.Unmarshal(data, &result); err != nil {
-		t.Fatalf("unexpected error unmarshalling: %v", err)
-	}
-
-	if result["active"] != true {
-		t.Errorf("active = %v, want true", result["active"])
-	}
-	if result["client_id"] != "client1" {
-		t.Errorf("client_id = %v, want client1", result["client_id"])
-	}
-	if result["custom_claim"] != "custom_value" {
-		t.Errorf("custom_claim = %v, want custom_value", result["custom_claim"])
-	}
-}
-
 func TestApplyMiddlewares(t *testing.T) {
 	// Given.
 	var order []string

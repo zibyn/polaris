@@ -100,34 +100,6 @@ func TestValidateRequest(t *testing.T) {
 			wantRedirectErr: true,
 		},
 		{
-			name: "resource indicator",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Client, request) {
-				ctx := oidctest.NewContext(t)
-				ctx.ResourceIndicatorsEnabled = true
-				ctx.ResourceIndicators = []string{"https://resource.com"}
-				client, _ := oidctest.NewClient(t)
-				req := newValidRequest(client)
-				req.ResponseMode = ""
-				req.Resources = []string{"https://resource.com"}
-				return ctx, client, req
-			},
-		},
-		{
-			name: "resource indicator invalid resource",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Client, request) {
-				ctx := oidctest.NewContext(t)
-				ctx.ResourceIndicatorsEnabled = true
-				ctx.ResourceIndicators = []string{"https://resource.com"}
-				client, _ := oidctest.NewClient(t)
-				req := newValidRequest(client)
-				req.ResponseMode = ""
-				req.Resources = []string{"https://invalid.com"}
-				return ctx, client, req
-			},
-			wantErr:         goidc.ErrorCodeInvalidTarget,
-			wantRedirectErr: true,
-		},
-		{
 			name: "redirect uri exact match",
 			setup: func(t *testing.T) (oidc.Context, *goidc.Client, request) {
 				ctx := oidctest.NewContext(t)

@@ -297,8 +297,6 @@ func (a authenticator) grantConsent(w http.ResponseWriter, r *http.Request, as *
 
 func (a authenticator) finishFlow(as *goidc.AuthnSession) (goidc.Status, error) {
 	as.GrantedScopes = as.Scopes
-	as.GrantedResources = as.Resources
-	as.GrantedAuthDetails = as.AuthDetails
 
 	idTokenClaims := map[string]any{
 		goidc.ClaimAuthTime: must(storedAuthTime(as)),
@@ -371,11 +369,7 @@ func (a authenticator) finishFlow(as *goidc.AuthnSession) (goidc.Status, error) 
 	}
 
 	// Add claims based on scope.
-	// Scope-based claims go to id_token for implicit grant, userinfo otherwise.
 	scopeClaims := userInfoClaims
-	if as.ResponseType == goidc.ResponseTypeIDToken {
-		scopeClaims = idTokenClaims
-	}
 	if strings.Contains(as.Scopes, goidc.ScopeEmail.ID) {
 		scopeClaims[goidc.ClaimEmail] = "random@email.com"
 		scopeClaims[goidc.ClaimEmailVerified] = true

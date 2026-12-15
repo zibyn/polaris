@@ -227,59 +227,6 @@ func TestHandleUserInfoRequest(t *testing.T) {
 			},
 		},
 		{
-			name: "encrypted response",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Client) {
-				ctx, client := setup(t)
-
-				encJWK := oidctest.PrivateRSAOAEPJWK(t, "enc-key")
-				client.UserInfoSigAlg = goidc.SignatureAlgorithm(oidctest.PrivateJWKS(t, ctx).Keys[0].Algorithm)
-				client.UserInfoKeyEncAlg = goidc.KeyEncRSAOAEP
-				client.UserInfoContentEncAlg = goidc.ContentEncAlgA128CBCHS256
-				client.JWKS = &goidc.JSONWebKeySet{Keys: []goidc.JSONWebKey{encJWK.Public()}}
-
-				ctx.UserInfoEncEnabled = true
-				ctx.UserInfoKeyEncAlgs = []goidc.KeyEncryptionAlgorithm{goidc.KeyEncRSAOAEP}
-				ctx.UserInfoContentEncAlgs = []goidc.ContentEncryptionAlgorithm{goidc.ContentEncAlgA128CBCHS256}
-				return ctx, client
-			},
-			validateResp: func(t *testing.T, _ oidc.Context, _ *goidc.Client, resp response) {
-				if resp.jwtClaims == "" {
-					t.Fatal("expected an encrypted JWT response")
-				}
-				if resp.claims != nil {
-					t.Error("plain claims should be nil for encrypted response")
-				}
-			},
-		},
-		{
-			name: "invalid pop",
-			setup: func(t *testing.T) (oidc.Context, *goidc.Client) {
-				ctx, c := setup(t)
-				now := timeutil.TimestampNow()
-				grant := &goidc.Grant{
-					ID: "pop_grant", ClientID: c.ID, Subject: "random_subject",
-					CreatedAt: now, JWKThumbprint: "random_jkt",
-				}
-				_ = ctx.SaveGrant(grant)
-				tknValue := signToken(t, ctx, map[string]any{
-					"jti": "pop_token", "grant_id": grant.ID,
-					"iss": ctx.Issuer(), "sub": "random_subject",
-					"client_id": c.ID, "scope": goidc.ScopeOpenID.ID,
-					"iat": now, "exp": now + 60,
-					"cnf": map[string]string{"jkt": "random_jkt"},
-				})
-				ctx.Request.Header.Set("Authorization", fmt.Sprintf("Bearer %s", tknValue))
-				return ctx, c
-			},
-			wantErr: true,
-			validateErr: func(t *testing.T, err error) {
-				var oidcErr goidc.Error
-				if !errors.As(err, &oidcErr) {
-					t.Fatalf("expected goidc.Error, got %v", err)
-				}
-			},
-		},
-		{
 			name: "expired token",
 			setup: func(t *testing.T) (oidc.Context, *goidc.Client) {
 				ctx, c := setup(t)

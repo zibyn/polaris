@@ -3,13 +3,11 @@ package authorize
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 	"github.com/zibyn/polaris/internal/oidc/internal/client"
 	"github.com/zibyn/polaris/internal/oidc/internal/oidc"
-	"github.com/zibyn/polaris/internal/oidc/internal/strutil"
 	"github.com/zibyn/polaris/internal/oidc/internal/timeutil"
 	"github.com/zibyn/polaris/internal/oidc/internal/token"
 )
@@ -25,9 +23,7 @@ func initAuth(ctx oidc.Context, req request) error {
 	}
 
 	// Check that the client is allowed to call the authorization endpoint.
-	if !slices.ContainsFunc(c.GrantTypes, func(gt goidc.GrantType) bool {
-		return gt == goidc.GrantAuthorizationCode || gt == goidc.GrantImplicit
-	}) {
+	if !slices.Contains(c.GrantTypes, goidc.GrantAuthorizationCode) {
 		return goidc.WrapError(goidc.ErrorCodeUnauthorizedClient, "unauthorized client",
 			errors.New("the client is not allowed to use the authorization endpoint grant types"))
 	}
@@ -82,11 +78,6 @@ func continueAuth(ctx oidc.Context, id string) error {
 		return goidc.WrapError(goidc.ErrorCodeInvalidRequest, "invalid request", errors.New("the authentication session has expired"))
 	}
 
-	// TODO: Review this.
-	if as.ResponseMode.IsJSON() && ctx.RequestMethod() != http.MethodPost {
-		return goidc.WrapError(goidc.ErrorCodeInvalidRequest, "invalid request", errors.New("json response mode requires an HTTP POST callback request"))
-	}
-
 	c, err := client.Client(ctx, as.ClientID)
 	if err != nil {
 		return fmt.Errorf("could not load the client for the authentication session: %w", err)
@@ -120,44 +111,16 @@ func authenticate(ctx oidc.Context, as *goidc.AuthnSession, c *goidc.Client) err
 		}
 
 		grant, err := token.NewGrant(ctx, c, token.GrantOptions{
-			Type: func() goidc.GrantType {
-				if !as.ResponseType.Contains(goidc.ResponseTypeCode) {
-					return goidc.GrantImplicit
-				}
-				return goidc.GrantAuthorizationCode
-			}(),
-			Subject:     as.Subject,
-			Username:    as.Username,
-			ClientID:    as.ClientID,
-			Scopes:      as.GrantedScopes,
-			Nonce:       as.Nonce,
-			AuthDetails: as.GrantedAuthDetails,
-			Resources:   as.GrantedResources,
-			JWKThumbprint: func() string {
-				if !ctx.DPoPEnabled {
-					return ""
-				}
-				// Default to the JWK thumbprint stored in the session.
-				// If not available, fallback to the thumbprint provided via the dpop_jkt parameter.
-				if as.JWKThumbprint != "" {
-					return as.JWKThumbprint
-				}
-				return as.DPoPJKT
-			}(),
-			AuthCode: func() string {
-				if !as.ResponseType.Contains(goidc.ResponseTypeCode) {
-					return ""
-				}
-				return ctx.AuthCode()
-			}(),
-			AuthCodeExpiresAt: func() int {
-				if !as.ResponseType.Contains(goidc.ResponseTypeCode) {
-					return 0
-				}
-				return timeutil.TimestampNow() + ctx.AuthCodeLifetimeSecs
-			}(),
-			AuthParams: as.AuthorizationParameters,
-			Store:      as.Store,
+			Type:              goidc.GrantAuthorizationCode,
+			Subject:           as.Subject,
+			Username:          as.Username,
+			ClientID:          as.ClientID,
+			Scopes:            as.GrantedScopes,
+			Nonce:             as.Nonce,
+			AuthCode:          ctx.AuthCode(),
+			AuthCodeExpiresAt: timeutil.TimestampNow() + ctx.AuthCodeLifetimeSecs,
+			AuthParams:        as.AuthorizationParameters,
+			Store:             as.Store,
 		})
 		if err != nil {
 			return fmt.Errorf("could not generate the grant for the authentication session: %w", err)
@@ -166,29 +129,6 @@ func authenticate(ctx oidc.Context, as *goidc.AuthnSession, c *goidc.Client) err
 		redirectParams := response{
 			authorizationCode: grant.AuthCode,
 			state:             as.State,
-		}
-		if as.ResponseType.Contains(goidc.ResponseTypeToken) {
-			tkn, tokenValue, err := token.Issue(ctx, grant, c, nil)
-			if err != nil {
-				return fmt.Errorf("could not generate the access token for the authentication session: %w", err)
-			}
-			redirectParams.accessToken = tokenValue
-			redirectParams.tokenType = tkn.Type
-		}
-
-		if strutil.ContainsOpenID(as.GrantedScopes) && as.ResponseType.Contains(goidc.ResponseTypeIDToken) {
-			idToken, err := token.MakeIDToken(ctx, c, token.IDTokenOptions{
-				Subject:           as.Subject,
-				Nonce:             as.Nonce,
-				AccessToken:       redirectParams.accessToken,
-				AuthorizationCode: grant.AuthCode,
-				State:             as.State,
-				Claims:            ctx.IDTokenClaims(grant),
-			})
-			if err != nil {
-				return fmt.Errorf("could not generate the id token for the authentication session: %w", err)
-			}
-			redirectParams.idToken = idToken
 		}
 		return redirectResponse(ctx, c, as.AuthorizationParameters, redirectParams)
 	case goidc.StatusPending:

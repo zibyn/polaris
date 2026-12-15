@@ -12,10 +12,8 @@ type Grant struct {
 	Subject   string `json:"sub"`
 	ClientID  string `json:"client_id"`
 	// Username is a human-readable identifier for the resource owner. See [RFC 7662 §2.2].
-	Username    string       `json:"username,omitempty"`
-	Scopes      string       `json:"scopes,omitempty"`
-	AuthDetails []AuthDetail `json:"auth_details,omitempty"`
-	Resources   Resources    `json:"resources,omitempty"`
+	Username string `json:"username,omitempty"`
+	Scopes   string `json:"scopes,omitempty"`
 
 	// RefreshToken, if present, is the plain text refresh token issued for this grant.
 	// Note: For security reasons, it is strongly recommended to encrypt this value before storing it in a database.
@@ -42,8 +40,6 @@ type Grant struct {
 	// AuthCodeConsumedAt is populated once the authorization code has been
 	// successfully redeemed, so reuse can be detected.
 	AuthCodeConsumedAt int `json:"auth_code_consumed_at,omitempty"`
-	// JWKThumbprint stores the thumbprint of the JWK provided via DPoP.
-	JWKThumbprint string `json:"jwk_thumbprint,omitempty"`
 	// Store allows storing custom data within the grant.
 	Store map[string]any `json:"store,omitempty"`
 }

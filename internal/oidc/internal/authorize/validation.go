@@ -10,7 +10,6 @@ import (
 
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 	"github.com/zibyn/polaris/internal/oidc/internal/oidc"
-	"github.com/zibyn/polaris/internal/oidc/internal/strutil"
 	"github.com/zibyn/polaris/internal/oidc/internal/token"
 )
 
@@ -34,26 +33,6 @@ func validateParams(ctx oidc.Context, params goidc.AuthorizationParameters, c *g
 	if params.ResponseType == "" {
 		return wrapRedirectionError(goidc.ErrorCodeInvalidRequest, "invalid request", params,
 			errors.New("response_type is required"))
-	}
-
-	if ctx.ResourceIndicatorsRequired && params.Resources == nil {
-		return wrapRedirectionError(goidc.ErrorCodeInvalidTarget, "invalid target", params,
-			errors.New("the resource parameter is required"))
-	}
-
-	if ctx.OpenIDRequired && !strutil.ContainsOpenID(params.Scopes) {
-		return wrapRedirectionError(goidc.ErrorCodeInvalidRequest, "scope openid is required", params,
-			errors.New("scope openid is required"))
-	}
-
-	if params.ResponseType.Contains(goidc.ResponseTypeIDToken) && !strutil.ContainsOpenID(params.Scopes) {
-		return wrapRedirectionError(goidc.ErrorCodeInvalidRequest, "invalid request", params,
-			errors.New("id_token requires the openid scope"))
-	}
-
-	if params.ResponseType.Contains(goidc.ResponseTypeIDToken) && params.Nonce == "" {
-		return wrapRedirectionError(goidc.ErrorCodeInvalidRequest, "invalid request", params,
-			errors.New("nonce is required when response_type includes id_token"))
 	}
 
 	if err := validatePKCE(ctx, params, c); err != nil {
@@ -94,15 +73,7 @@ func validateParamsAsOptionals(ctx oidc.Context, params goidc.AuthorizationParam
 		return err
 	}
 
-	if err := validateAuthDetailsAsOptional(ctx, params, c); err != nil {
-		return err
-	}
-
 	if err := validateACRValuesAsOptional(ctx, params, c); err != nil {
-		return err
-	}
-
-	if err := validateResourcesAsOptional(ctx, params, c); err != nil {
 		return err
 	}
 
@@ -197,11 +168,6 @@ func validateScopesAsOptional(ctx oidc.Context, params goidc.AuthorizationParame
 		}
 	}
 
-	if ctx.OpenIDRequired && !strutil.ContainsOpenID(params.Scopes) {
-		return wrapRedirectionError(goidc.ErrorCodeInvalidRequest, "scope openid is required", params,
-			errors.New("scope openid is required"))
-	}
-
 	return nil
 }
 
@@ -237,11 +203,6 @@ func validateResponseTypeAsOptional(ctx oidc.Context, params goidc.Authorization
 			errors.New("response_type includes code but the client is not allowed to use the authorization_code grant"))
 	}
 
-	if params.ResponseType.IsImplicit() && !slices.Contains(c.GrantTypes, goidc.GrantImplicit) {
-		return wrapRedirectionError(goidc.ErrorCodeInvalidRequest, "invalid response_type", params,
-			errors.New("the implicit response types are not allowed for the client"))
-	}
-
 	return nil
 }
 
@@ -253,41 +214,6 @@ func validateResponseModeAsOptional(ctx oidc.Context, params goidc.Authorization
 
 	if !slices.Contains(ctx.ResponseModes, params.ResponseMode) {
 		return newRedirectionError(goidc.ErrorCodeInvalidRequest, "invalid response_mode", params)
-	}
-
-	if params.ResponseMode.IsQuery() && params.ResponseType.IsImplicit() {
-		return wrapRedirectionError(goidc.ErrorCodeInvalidRequest, "invalid response_mode", params,
-			errors.New("response_mode query is not allowed with implicit or hybrid response types"))
-	}
-
-	return nil
-}
-
-func validateAuthDetailsAsOptional(ctx oidc.Context, params goidc.AuthorizationParameters, c *goidc.Client) error {
-	if !ctx.RAREnabled || params.AuthDetails == nil {
-		return nil
-	}
-
-	for _, detail := range params.AuthDetails {
-		typ := detail.Type()
-		if typ == "" {
-			return wrapRedirectionError(goidc.ErrorCodeInvalidAuthDetails, "invalid authorization details", params,
-				errors.New("authorization detail type is required"))
-		}
-
-		if !slices.Contains(ctx.RARDetailTypes, typ) {
-			return wrapRedirectionError(goidc.ErrorCodeInvalidAuthDetails, "invalid authorization details", params,
-				fmt.Errorf("authorization detail type %q is not supported", typ))
-		}
-
-		if c.AuthDetailTypes != nil && !slices.Contains(c.AuthDetailTypes, typ) {
-			return wrapRedirectionError(goidc.ErrorCodeInvalidAuthDetails, "invalid authorization details", params,
-				fmt.Errorf("authorization detail type %q is not allowed for the client", typ))
-		}
-
-		if err := ctx.RARValidateDetail(detail); err != nil {
-			return wrapRedirectionError(goidc.ErrorCodeInvalidAuthDetails, "invalid authorization details", params, err)
-		}
 	}
 
 	return nil
@@ -302,21 +228,6 @@ func validateACRValuesAsOptional(ctx oidc.Context, params goidc.AuthorizationPar
 		if !slices.Contains(ctx.ACRs, goidc.ACR(acr)) {
 			return wrapRedirectionError(goidc.ErrorCodeInvalidRequest, "invalid request", params,
 				fmt.Errorf("acr value %q is not supported", acr))
-		}
-	}
-
-	return nil
-}
-
-func validateResourcesAsOptional(ctx oidc.Context, params goidc.AuthorizationParameters, _ *goidc.Client) error {
-	if !ctx.ResourceIndicatorsEnabled || params.Resources == nil {
-		return nil
-	}
-
-	for _, resource := range params.Resources {
-		if !slices.Contains(ctx.ResourceIndicators, resource) {
-			return wrapRedirectionError(goidc.ErrorCodeInvalidTarget, "invalid target", params,
-				fmt.Errorf("resource %q is not configured by the server", resource))
 		}
 	}
 

@@ -21,19 +21,7 @@ func generateClientCredentialsToken(ctx oidc.Context, req request) (response, er
 			errors.New("the client is not allowed to use the client_credentials grant type"))
 	}
 
-	if err := ValidateBinding(ctx, c, nil); err != nil {
-		return response{}, err
-	}
-
 	if err := validateScopes(ctx, req, c, nil); err != nil {
-		return response{}, err
-	}
-
-	if err := validateResources(ctx, req, nil); err != nil {
-		return response{}, err
-	}
-
-	if err := validateAuthDetails(ctx, req, c, nil); err != nil {
 		return response{}, err
 	}
 
@@ -45,13 +33,10 @@ func generateClientCredentialsToken(ctx oidc.Context, req request) (response, er
 	}
 
 	grant, err := NewGrant(ctx, c, GrantOptions{
-		Type:          goidc.GrantClientCredentials,
-		Subject:       c.ID,
-		ClientID:      c.ID,
-		Scopes:        strings.Join(scopes, " "),
-		AuthDetails:   req.authDetails,
-		Resources:     req.resources,
-		JWKThumbprint: dpopThumbprint(ctx),
+		Type:     goidc.GrantClientCredentials,
+		Subject:  c.ID,
+		ClientID: c.ID,
+		Scopes:   strings.Join(scopes, " "),
 	})
 	if err != nil {
 		return response{}, err
@@ -63,11 +48,9 @@ func generateClientCredentialsToken(ctx oidc.Context, req request) (response, er
 	}
 
 	return response{
-		AccessToken:          tokenValue,
-		ExpiresIn:            tkn.LifetimeSecs(),
-		TokenType:            tkn.Type,
-		AuthorizationDetails: tkn.AuthDetails,
-		Resources:            tkn.Resources,
-		Scopes:               tkn.Scopes,
+		AccessToken: tokenValue,
+		ExpiresIn:   tkn.LifetimeSecs(),
+		TokenType:   tkn.Type,
+		Scopes:      tkn.Scopes,
 	}, nil
 }
