@@ -333,7 +333,10 @@ Management API 不改,后端没拦的写在备注列。
 | 分组 | 事件 | 名称 |
 |---|---|---|
 | 用户 | invite.sent / accepted / revoked | 发出注册邀请 / 接受注册邀请 / 撤销注册邀请 |
+| | user.created | 创建用户 |
 | | user.disabled / enabled / deleted | 禁用用户 / 恢复用户 / 删除用户 |
+| | user.profile_updated | 修改用户资料 |
+| | user.avatar_updated / removed | 更新头像 / 移除头像 |
 | | identifier.replaced / removed | 更换登录标识 / 移除登录标识(句中写明手机号 / 邮箱 / 用户名) |
 | | password.changed / removed | 设置密码 / 移除密码 |
 | | mfa.enabled / disabled / reset | 开启两步验证 / 关闭两步验证 / 重置两步验证 |
@@ -354,7 +357,7 @@ Management API 不改,后端没拦的写在备注列。
 | | role.saved / deleted | 保存角色 / 删除角色 |
 | 登录与通道 | settings.updated | 修改登录设置 |
 | | channel.saved / deleted / tested | 配置验证码通道 / 停用验证码通道 / 发送测试验证码 |
-| | send.daily_cap_reached | 达到每日发送上限 |
+| | send.daily_cap_reached | 验证码达到每日发送上限 |
 | | provider.created / updated / enabled / disabled / deleted | 添加认证源 / 修改认证源 / 启用认证源 / 停用认证源 / 删除认证源 |
 | | provider.unlink_failed | 外部账号吊销授权失败 |
 | 设置 | keys.rotated | 轮换令牌签名密钥 |
@@ -363,6 +366,7 @@ Management API 不改,后端没拦的写在备注列。
 | | login.two_factor_locked | 两步验证输错次数过多,暂时锁定(有 `until` 时写明锁定到几点) |
 | | login.ip_locked | 同一 IP 登录失败过多,暂时锁定 |
 | | refresh_token.reused | 疑似登录凭据被盗用,已下线会话 |
+| | refresh_token.grace | 刷新令牌宽限期轮换 |
 | | passkey.counter_regressed | Passkey 计数器回退,拒绝登录 |
 
 没收录的事件显示「其他操作(<事件原名>)」,保证可以追查。

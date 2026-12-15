@@ -1,0 +1,392 @@
+[
+	{
+		"event": "invite.sent",
+		"name": "发出注册邀请",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "invite.accepted",
+		"name": "接受注册邀请",
+		"group": "用户",
+		"selfOnly": true
+	},
+	{
+		"event": "invite.revoked",
+		"name": "撤销注册邀请",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "user.created",
+		"name": "创建用户",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "user.disabled",
+		"name": "禁用用户",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "user.enabled",
+		"name": "恢复用户",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "user.deleted",
+		"name": "删除用户",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "user.profile_updated",
+		"name": "修改用户资料",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "user.avatar_updated",
+		"name": "更新头像",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "user.avatar_removed",
+		"name": "移除头像",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "identifier.replaced",
+		"name": "更换登录标识",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "identifier.removed",
+		"name": "移除登录标识",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "password.changed",
+		"name": "设置密码",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "password.removed",
+		"name": "移除密码",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "mfa.enabled",
+		"name": "开启两步验证",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "mfa.disabled",
+		"name": "关闭两步验证",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "mfa.reset",
+		"name": "重置两步验证",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "recovery_codes.regenerated",
+		"name": "重新生成恢复码",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "totp.added",
+		"name": "添加验证器",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "totp.removed",
+		"name": "移除验证器",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "sms.added",
+		"name": "添加短信验证",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "sms.removed",
+		"name": "移除短信验证",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "email.added",
+		"name": "添加邮箱验证",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "email.removed",
+		"name": "移除邮箱验证",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "recovery_code.used",
+		"name": "使用恢复码",
+		"group": "用户",
+		"selfOnly": true
+	},
+	{
+		"event": "session.ended",
+		"name": "下线会话",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "roles.assigned",
+		"name": "设置角色",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "external_identity.added",
+		"name": "绑定外部账号",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "external_identity.removed",
+		"name": "解绑外部账号",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "passkey.added",
+		"name": "添加 Passkey",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "passkey.removed",
+		"name": "删除 Passkey",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "passkey.renamed",
+		"name": "重命名 Passkey",
+		"group": "用户",
+		"selfOnly": false
+	},
+	{
+		"event": "application.created",
+		"name": "创建应用",
+		"group": "应用",
+		"selfOnly": false
+	},
+	{
+		"event": "application.updated",
+		"name": "修改应用",
+		"group": "应用",
+		"selfOnly": false
+	},
+	{
+		"event": "application.deleted",
+		"name": "删除应用",
+		"group": "应用",
+		"selfOnly": false
+	},
+	{
+		"event": "application.secret_regenerated",
+		"name": "重新生成 client secret",
+		"group": "应用",
+		"selfOnly": false
+	},
+	{
+		"event": "application.auth_method_changed",
+		"name": "切换客户端认证方式",
+		"group": "应用",
+		"selfOnly": false
+	},
+	{
+		"event": "application_roles.assigned",
+		"name": "设置角色",
+		"group": "应用",
+		"selfOnly": false
+	},
+	{
+		"event": "webhook.failed",
+		"name": "用户删除通知发送失败",
+		"group": "应用",
+		"selfOnly": false
+	},
+	{
+		"event": "api.saved",
+		"name": "保存 API 资源",
+		"group": "API 资源",
+		"selfOnly": false
+	},
+	{
+		"event": "api.deleted",
+		"name": "删除 API 资源",
+		"group": "API 资源",
+		"selfOnly": false
+	},
+	{
+		"event": "permission.saved",
+		"name": "保存权限",
+		"group": "API 资源",
+		"selfOnly": false
+	},
+	{
+		"event": "permission.deleted",
+		"name": "删除权限",
+		"group": "API 资源",
+		"selfOnly": false
+	},
+	{
+		"event": "role.saved",
+		"name": "保存角色",
+		"group": "API 资源",
+		"selfOnly": false
+	},
+	{
+		"event": "role.deleted",
+		"name": "删除角色",
+		"group": "API 资源",
+		"selfOnly": false
+	},
+	{
+		"event": "settings.updated",
+		"name": "修改登录设置",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "channel.saved",
+		"name": "配置验证码通道",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "channel.deleted",
+		"name": "停用验证码通道",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "channel.tested",
+		"name": "发送测试验证码",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "send.daily_cap_reached",
+		"name": "验证码达到每日发送上限",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "provider.created",
+		"name": "添加认证源",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "provider.updated",
+		"name": "修改认证源",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "provider.enabled",
+		"name": "启用认证源",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "provider.disabled",
+		"name": "停用认证源",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "provider.deleted",
+		"name": "删除认证源",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "provider.unlink_failed",
+		"name": "外部账号吊销授权失败",
+		"group": "登录与通道",
+		"selfOnly": false
+	},
+	{
+		"event": "keys.rotated",
+		"name": "轮换令牌签名密钥",
+		"group": "设置",
+		"selfOnly": false
+	},
+	{
+		"event": "login.succeeded",
+		"name": "登录成功",
+		"group": "安全",
+		"selfOnly": true
+	},
+	{
+		"event": "login.failed",
+		"name": "登录失败",
+		"group": "安全",
+		"selfOnly": false
+	},
+	{
+		"event": "login.password_locked",
+		"name": "密码输错次数过多，暂时锁定",
+		"group": "安全",
+		"selfOnly": false
+	},
+	{
+		"event": "login.two_factor_locked",
+		"name": "两步验证输错次数过多，暂时锁定",
+		"group": "安全",
+		"selfOnly": false
+	},
+	{
+		"event": "login.ip_locked",
+		"name": "同一 IP 登录失败过多，暂时锁定",
+		"group": "安全",
+		"selfOnly": false
+	},
+	{
+		"event": "refresh_token.reused",
+		"name": "疑似登录凭据被盗用，已下线会话",
+		"group": "安全",
+		"selfOnly": false
+	},
+	{
+		"event": "refresh_token.grace",
+		"name": "刷新令牌宽限期轮换",
+		"group": "安全",
+		"selfOnly": false
+	},
+	{
+		"event": "passkey.counter_regressed",
+		"name": "Passkey 计数器回退，拒绝登录",
+		"group": "安全",
+		"selfOnly": false
+	}
+]

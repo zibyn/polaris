@@ -3,6 +3,7 @@
 
 import { z } from "zod";
 import type { AuditEvent, Identifier } from "./api-types.ts";
+import catalog from "./audit-events.json" with { type: "json" };
 import { kindName, query } from "./users.ts";
 
 // Part is a piece of a sentence: plain text, or a User or Application
@@ -22,93 +23,19 @@ export type Names = {
 	}[];
 };
 
-// eventGroups names the events, grouped for the filter.
-export const eventGroups: [string, [string, string][]][] = [
-	[
-		"用户",
-		[
-			["user.disabled", "禁用用户"],
-			["user.enabled", "恢复用户"],
-			["user.deleted", "删除用户"],
-			["identifier.replaced", "更换登录标识"],
-			["identifier.removed", "移除登录标识"],
-			["password.changed", "设置密码"],
-			["password.removed", "移除密码"],
-			["mfa.enabled", "开启两步验证"],
-			["mfa.disabled", "关闭两步验证"],
-			["mfa.reset", "重置两步验证"],
-			["recovery_codes.regenerated", "重新生成恢复码"],
-			["totp.added", "添加验证器"],
-			["totp.removed", "移除验证器"],
-			["sms.added", "添加短信验证"],
-			["sms.removed", "移除短信验证"],
-			["email.added", "添加邮箱验证"],
-			["email.removed", "移除邮箱验证"],
-			["recovery_code.used", "使用恢复码"],
-			["session.ended", "下线会话"],
-			["roles.assigned", "设置角色"],
-			["external_identity.added", "绑定外部账号"],
-			["external_identity.removed", "解绑外部账号"],
-			["passkey.added", "添加 Passkey"],
-			["passkey.removed", "删除 Passkey"],
-			["passkey.renamed", "重命名 Passkey"],
-		],
-	],
-	[
-		"应用",
-		[
-			["application.created", "创建应用"],
-			["application.updated", "修改应用"],
-			["application.deleted", "删除应用"],
-			["application.secret_regenerated", "重新生成 client secret"],
-			["application.auth_method_changed", "切换客户端认证方式"],
-			["application_roles.assigned", "设置角色"],
-			["webhook.failed", "用户删除通知发送失败"],
-		],
-	],
-	[
-		"API 资源",
-		[
-			["api.saved", "保存 API 资源"],
-			["api.deleted", "删除 API 资源"],
-			["permission.saved", "保存权限"],
-			["permission.deleted", "删除权限"],
-			["role.saved", "保存角色"],
-			["role.deleted", "删除角色"],
-		],
-	],
-	[
-		"登录与通道",
-		[
-			["settings.updated", "修改登录设置"],
-			["channel.saved", "配置验证码通道"],
-			["channel.deleted", "停用验证码通道"],
-			["channel.tested", "发送测试验证码"],
-			["send.daily_cap_reached", "验证码达到每日发送上限"],
-			["provider.created", "添加认证源"],
-			["provider.updated", "修改认证源"],
-			["provider.enabled", "启用认证源"],
-			["provider.disabled", "停用认证源"],
-			["provider.deleted", "删除认证源"],
-			["provider.unlink_failed", "外部账号吊销授权失败"],
-		],
-	],
-	["设置", [["keys.rotated", "轮换令牌签名密钥"]]],
-	[
-		"安全",
-		[
-			["login.succeeded", "登录成功"],
-			["login.failed", "登录失败"],
-			["login.password_locked", "密码输错次数过多，暂时锁定"],
-			["login.two_factor_locked", "两步验证输错次数过多，暂时锁定"],
-			["login.ip_locked", "同一 IP 登录失败过多，暂时锁定"],
-			["refresh_token.reused", "疑似登录凭据被盗用，已下线会话"],
-			["passkey.counter_regressed", "Passkey 计数器回退，拒绝登录"],
-		],
-	],
-];
+// eventGroups names the events, grouped for the filter. The catalog is the
+// one list shared with the Go test that checks backend-written events.
+export const eventGroups: [string, [string, string][]][] = [];
+for (const { group, event, name } of catalog) {
+	let events = eventGroups.find(([g]) => g === group)?.[1];
+	if (!events) {
+		events = [];
+		eventGroups.push([group, events]);
+	}
+	events.push([event, name]);
+}
 
-const names = new Map(eventGroups.flatMap(([, events]) => events));
+const names = new Map(catalog.map(({ event, name }) => [event, name]));
 
 // eventName names an event; one missing from the table keeps its own name
 // so it can still be traced.
@@ -137,11 +64,9 @@ const app = (names: Names, clientId: string): Part => {
 
 // selfOnly are events only the account holder can cause; they carry no
 // by, yet the doer is the User, not the system.
-const selfOnly = new Set([
-	"login.succeeded",
-	"invite.accepted",
-	"recovery_code.used",
-]);
+const selfOnly = new Set(
+	catalog.filter((e) => e.selfOnly).map(({ event }) => event),
+);
 
 // actor is who did it: a User, an M2M Application calling as itself, or the
 // system. byType is absent on events older than it, which were Users.
@@ -220,6 +145,14 @@ export function describe(
 			.filter(Boolean)
 			.join("\n") || undefined;
 	switch (ev.event) {
+		case "invite.sent":
+			return { parts: ["发出了", ...user, " 的注册邀请"] };
+		case "invite.accepted":
+			return { parts: [...user, " 接受了注册邀请"] };
+		case "invite.revoked":
+			return { parts: ["撤销了", ...user, " 的注册邀请"] };
+		case "user.created":
+			return { parts: ["创建了", ...user] };
 		case "user.disabled":
 			return { parts: ["禁用了", ...user] };
 		case "user.enabled":
@@ -228,6 +161,12 @@ export function describe(
 			return {
 				parts: ["删除了", ...user],
 			};
+		case "user.profile_updated":
+			return { parts: ["修改了", ...user, " 的资料"] };
+		case "user.avatar_updated":
+			return { parts: ["更新了", ...user, " 的头像"] };
+		case "user.avatar_removed":
+			return { parts: ["移除了", ...user, " 的头像"] };
 		case "identifier.replaced":
 			return { parts: ["更换了", ...user, ` 的${kind}`] };
 		case "identifier.removed":
@@ -418,6 +357,8 @@ export function describe(
 			return { parts: [`IP ${str("ip")} 登录失败过多，暂时锁定`] };
 		case "refresh_token.reused":
 			return { parts: [...user, " 的登录凭据疑似被盗用，已下线会话"] };
+		case "refresh_token.grace":
+			return { parts: [...user, " 在宽限期内重新轮换了刷新令牌"] };
 		default:
 			return { parts: [eventName(ev.event)] };
 	}

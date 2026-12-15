@@ -15,9 +15,16 @@ import {
 // docs/spec/consoles.md「事件名与分组」
 const spec: Record<string, [string, string][]> = {
 	用户: [
+		["invite.sent", "发出注册邀请"],
+		["invite.accepted", "接受注册邀请"],
+		["invite.revoked", "撤销注册邀请"],
+		["user.created", "创建用户"],
 		["user.disabled", "禁用用户"],
 		["user.enabled", "恢复用户"],
 		["user.deleted", "删除用户"],
+		["user.profile_updated", "修改用户资料"],
+		["user.avatar_updated", "更新头像"],
+		["user.avatar_removed", "移除头像"],
 		["identifier.replaced", "更换登录标识"],
 		["identifier.removed", "移除登录标识"],
 		["password.changed", "设置密码"],
@@ -79,6 +86,7 @@ const spec: Record<string, [string, string][]> = {
 		["login.two_factor_locked", "两步验证输错次数过多，暂时锁定"],
 		["login.ip_locked", "同一 IP 登录失败过多，暂时锁定"],
 		["refresh_token.reused", "疑似登录凭据被盗用，已下线会话"],
+		["refresh_token.grace", "刷新令牌宽限期轮换"],
 		["passkey.counter_regressed", "Passkey 计数器回退，拒绝登录"],
 	],
 };
@@ -97,6 +105,15 @@ test("every event has its name, in its group, in the spec's order", () => {
 
 test("an event not in the table still names itself", () => {
 	assert.equal(eventName("set-foo"), "其他操作（set-foo）");
+});
+
+test("invite events are grouped and named", () => {
+	const userEvents = new Map(
+		eventGroups.find(([group]) => group === "用户")?.[1] ?? [],
+	);
+	assert.equal(userEvents.get("invite.sent"), "发出注册邀请");
+	assert.equal(userEvents.get("invite.accepted"), "接受注册邀请");
+	assert.equal(userEvents.get("invite.revoked"), "撤销注册邀请");
 });
 
 const ev = (over: Partial<AuditEvent> = {}): AuditEvent => ({
@@ -131,6 +148,16 @@ test("who did it: nobody is the system", () => {
 	assert.deepEqual(actor(ev({ sub: "ALICE", user: "a@x.com" }), names), [
 		"系统",
 	]);
+});
+
+test("who did it: accepting an invite is the User's own doing", () => {
+	assert.deepEqual(
+		actor(
+			ev({ event: "invite.accepted", sub: "ALICE", user: "a@x.com" }),
+			names,
+		),
+		["用户本人"],
+	);
 });
 
 test("who did it: the User themselves", () => {
@@ -191,12 +218,19 @@ const say = (parts: Part[]) =>
 
 test("every event reads as a sentence", () => {
 	const cases: [Partial<AuditEvent>, string][] = [
+		[{ event: "invite.sent", ...alice }, "发出了用户 a@x.com 的注册邀请"],
+		[{ event: "invite.accepted", ...alice }, "用户 a@x.com 接受了注册邀请"],
+		[{ event: "invite.revoked", ...alice }, "撤销了用户 a@x.com 的注册邀请"],
+		[{ event: "user.created", ...alice }, "创建了用户 a@x.com"],
 		[{ event: "user.disabled", ...alice }, "禁用了用户 a@x.com"],
 		[{ event: "user.enabled", ...alice }, "恢复了用户 a@x.com"],
 		[
 			{ event: "user.deleted", sub: "ALICE123XYZ" },
 			"删除了已删除的用户 ALICE123",
 		],
+		[{ event: "user.profile_updated", ...alice }, "修改了用户 a@x.com 的资料"],
+		[{ event: "user.avatar_updated", ...alice }, "更新了用户 a@x.com 的头像"],
+		[{ event: "user.avatar_removed", ...alice }, "移除了用户 a@x.com 的头像"],
 		[
 			{ event: "identifier.replaced", ...alice, detail: { kind: "phone" } },
 			"更换了用户 a@x.com 的手机号",
@@ -492,12 +526,25 @@ test("every event reads as a sentence", () => {
 			"用户 a@x.com 的登录凭据疑似被盗用，已下线会话",
 		],
 		[
+			{ event: "refresh_token.grace", ...alice, detail: { session: "S1" } },
+			"用户 a@x.com 在宽限期内重新轮换了刷新令牌",
+		],
+		[
 			{ event: "set-foo", detail: { x: "1", by: "ADMIN" } },
 			"其他操作（set-foo）",
 		],
 	];
 	for (const [over, want] of cases) {
 		assert.equal(say(describe(ev(over), names).parts), want, over.event);
+	}
+});
+
+test("every catalogued event has its own sentence", () => {
+	for (const [, events] of eventGroups) {
+		for (const [event] of events) {
+			const { parts } = describe(ev({ event, ...alice }), names);
+			assert.notEqual(say(parts), `其他操作（${event}）`, event);
+		}
 	}
 });
 
