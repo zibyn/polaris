@@ -44,18 +44,27 @@ export type Me = ProfileClaims & {
 		enabled: boolean;
 		enabledAt?: string;
 		recoveryCodesLeft: number;
-		// Has a TOTP; 两步验证 can be on by a Passkey alone without one.
-		totp: boolean;
-		// Added the phone number, the email, as a second factor (ADR 0038).
-		sms: boolean;
-		email: boolean;
-		// Their Channels are configured: only then do they count, and get offered.
-		smsChannel: boolean;
-		emailChannel: boolean;
+		// Each factor's server-evaluated facts; the account center renders
+		// them and never derives usable/removable from raw settings.
+		factors: TwoFactorFacts;
 	};
 	externalIdentities: ExternalIdentity[];
 	// The enabled Providers, to bind.
 	providers: { id: string; name: string }[];
+};
+// FactorFacts is one second factor as /v1/account/me evaluates it.
+export type FactorFacts = {
+	added: boolean;
+	usable: boolean;
+	removable: boolean;
+	// Why removing it is refused (409), when added and not removable.
+	blocked?: string;
+};
+export type TwoFactorFacts = {
+	totp: FactorFacts;
+	passkey: FactorFacts;
+	sms: FactorFacts;
+	email: FactorFacts;
 };
 export type ExternalIdentity = {
 	provider: string;

@@ -119,7 +119,11 @@ func (s *Service) createUser(ctx context.Context, in *createUserInput) (*createU
 	if err != nil {
 		return nil, err
 	}
-	u, err := userDetail(r)
+	facts, err := s.twoFactor.SecondFactors(ctx, sub)
+	if err != nil {
+		return nil, err
+	}
+	u, err := userDetail(r, facts)
 	if err != nil {
 		return nil, err
 	}

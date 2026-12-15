@@ -115,7 +115,7 @@ func TestChecks(t *testing.T) {
 // out a code over its first factor's channel (ADR 0038).
 func TestFactors(t *testing.T) {
 	T, P, S, E := twofactor.FactorTOTP, twofactor.FactorPasskey, twofactor.FactorSMS, twofactor.FactorEmail
-	all := twofactor.Factors{TOTP: true, Passkey: true, PasskeyLogin: true, SMS: true, Email: true}
+	all := twofactor.Factors{TOTP: true, Passkeys: 1, PasskeyLogin: true, SMS: true, SMSChannel: true, Email: true, EmailChannel: true}
 	for _, c := range []struct {
 		f           twofactor.Factors
 		amr         []string
@@ -123,12 +123,12 @@ func TestFactors(t *testing.T) {
 	}{
 		{twofactor.Factors{}, []string{"pwd"}, nil, nil},
 		{twofactor.Factors{TOTP: true}, []string{"sms"}, []twofactor.Factor{T}, []twofactor.Factor{T}},
-		{twofactor.Factors{Passkey: true}, []string{"pwd"}, nil, nil},
+		{twofactor.Factors{Passkeys: 1}, []string{"pwd"}, nil, nil},
 		{all, []string{"pwd"}, []twofactor.Factor{T, P, S, E}, []twofactor.Factor{T, P, S, E}},
 		{all, []string{"fed"}, []twofactor.Factor{T, P, S, E}, []twofactor.Factor{T, P, S, E}},
 		{all, []string{"sms"}, []twofactor.Factor{T, P, S, E}, []twofactor.Factor{T, P, E}},
 		{all, []string{"otp"}, []twofactor.Factor{T, P, S, E}, []twofactor.Factor{T, P, S}},
-		{twofactor.Factors{SMS: true}, []string{"sms"}, []twofactor.Factor{S}, nil},
+		{twofactor.Factors{SMS: true, SMSChannel: true}, []string{"sms"}, []twofactor.Factor{S}, nil},
 	} {
 		if got := c.f.Usable(); !slices.Equal(got, c.usable) {
 			t.Errorf("%+v Usable() = %v, want %v", c.f, got, c.usable)
@@ -147,13 +147,13 @@ func TestLast(t *testing.T) {
 		g    twofactor.Factor
 		want bool
 	}{
-		{twofactor.Factors{On: true, SMS: true}, twofactor.FactorSMS, true},
-		{twofactor.Factors{SMS: true}, twofactor.FactorSMS, false},
-		{twofactor.Factors{On: true, SMS: true, Email: true}, twofactor.FactorSMS, false},
+		{twofactor.Factors{On: true, SMS: true, SMSChannel: true}, twofactor.FactorSMS, true},
+		{twofactor.Factors{SMS: true, SMSChannel: true}, twofactor.FactorSMS, false},
+		{twofactor.Factors{On: true, SMS: true, SMSChannel: true, Email: true, EmailChannel: true}, twofactor.FactorSMS, false},
 		{twofactor.Factors{On: true}, twofactor.FactorSMS, false},
-		{twofactor.Factors{On: true, TOTP: true, Passkey: true}, twofactor.FactorTOTP, true},
-		{twofactor.Factors{On: true, TOTP: true, Passkey: true}, twofactor.FactorPasskey, false},
-		{twofactor.Factors{On: true, Passkey: true}, twofactor.FactorPasskey, false},
+		{twofactor.Factors{On: true, TOTP: true, Passkeys: 1}, twofactor.FactorTOTP, true},
+		{twofactor.Factors{On: true, TOTP: true, Passkeys: 1}, twofactor.FactorPasskey, false},
+		{twofactor.Factors{On: true, Passkeys: 1}, twofactor.FactorPasskey, false},
 	} {
 		if got := c.f.Last(c.g); got != c.want {
 			t.Errorf("%+v Last(%s) = %v, want %v", c.f, c.g, got, c.want)
@@ -164,14 +164,17 @@ func TestLast(t *testing.T) {
 // A TOTP always satisfies 两步验证或 Passkey; a Passkey only while the
 // instance offers Passkey login.
 func TestSatisfied(t *testing.T) {
-	for _, c := range []struct{ totp, passkey, passkeyLogin, want bool }{
-		{true, false, false, true},
-		{false, true, true, true},
-		{false, true, false, false},
-		{false, false, true, false},
+	for _, c := range []struct {
+		f    twofactor.Factors
+		want bool
+	}{
+		{twofactor.Factors{On: true}, true},
+		{twofactor.Factors{Passkeys: 1, PasskeyLogin: true}, true},
+		{twofactor.Factors{Passkeys: 1}, false},
+		{twofactor.Factors{PasskeyLogin: true}, false},
 	} {
-		if got := twofactor.Satisfied(c.totp, c.passkey, c.passkeyLogin); got != c.want {
-			t.Errorf("Satisfied(%v, %v, %v) = %v", c.totp, c.passkey, c.passkeyLogin, got)
+		if got := c.f.Satisfied(); got != c.want {
+			t.Errorf("%+v Satisfied() = %v, want %v", c.f, got, c.want)
 		}
 	}
 }
@@ -211,8 +214,9 @@ func TestUnbindWhileRemovingTheOtherFactor(t *testing.T) {
 	}
 
 	first := true
-	err := identity.New(pool, keyring).RemoveIdentifier(ctx, "ALICE", "phone", func(q *sqlc.Queries) error {
-		err := twofactor.FactorUnbound(ctx, q, "ALICE", "phone", audit.User("ALICE"))
+	guard := s.IdentifierRemovalHook("ALICE", "phone", audit.User("ALICE"))
+	err := identity.New(pool, keyring).RemoveIdentifier(ctx, "ALICE", "phone", func(ctx context.Context, tx identity.Tx) error {
+		err := guard(ctx, tx)
 		if first {
 			first = false
 			if err := s.RemoveCode(ctx, "ALICE", "email"); err != nil {
@@ -226,5 +230,50 @@ func TestUnbindWhileRemovingTheOtherFactor(t *testing.T) {
 	}
 	if f, err := s.SecondFactors(ctx, "ALICE"); err != nil || !f.On || len(f.Usable()) == 0 {
 		t.Errorf("两步验证 left with no factor: %+v %v", f, err)
+	}
+}
+
+// Removing a Passkey is not 两步验证's Last while another Passkey is left:
+// hiding the count behind a boolean forced passkey.Remove to delete then
+// re-read.
+func TestLastUsesPasskeyCount(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.Fresh(t)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	keyring, _ := crypt.NewKeyring(1, map[byte][]byte{1: bytes.Repeat([]byte{7}, 32)})
+	q := sqlc.New(pool)
+	if err := q.CreateUser(ctx, "ALICE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO two_factor (user_id) VALUES ('ALICE')"); err != nil {
+		t.Fatal(err)
+	}
+	addPasskey := func() {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO passkeys (user_id, credential_id, public_key, sign_count, aaguid, backup_eligible, backup_state, name)
+			VALUES ('ALICE', decode(replace(gen_random_uuid()::text, '-', ''), 'hex'), '\x00'::bytea, 0, gen_random_uuid(), true, true, 'Passkey')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := twofactor.New(pool, keyring)
+	addPasskey()
+	addPasskey()
+	f, err := s.SecondFactors(ctx, "ALICE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Last(twofactor.FactorPasskey) {
+		t.Error("two Passkeys: removing one leaves one, not Last")
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM passkeys WHERE ctid IN (SELECT ctid FROM passkeys WHERE user_id = 'ALICE' LIMIT 1)"); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = s.SecondFactors(ctx, "ALICE"); err != nil {
+		t.Fatal(err)
+	}
+	if !f.Last(twofactor.FactorPasskey) {
+		t.Error("one Passkey, 两步验证 on by it alone: Last")
 	}
 }

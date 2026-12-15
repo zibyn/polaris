@@ -120,7 +120,11 @@ func (s *Service) export(ctx context.Context, _ *struct{}) (*exportOutput, error
 	}
 	out := &exportOutput{ContentDisposition: `attachment; filename="polaris-` + sub + `.json"`}
 	b := &out.Body
-	b.Sub, b.CreatedAt, b.Credentials.Password, b.Credentials.TwoFactor = sub, u.CreatedAt.Time, u.HasPassword, twoFactorOf(u)
+	f, err := s.twoFactor.SecondFactors(ctx, sub)
+	if err != nil {
+		return nil, err
+	}
+	b.Sub, b.CreatedAt, b.Credentials.Password, b.Credentials.TwoFactor = sub, u.CreatedAt.Time, u.HasPassword, twoFactorOf(u, f)
 	b.ExternalIdentities, b.Consents, b.AuditEvents = []BoundProvider{}, []Consent{}, []AuditEvent{}
 	if err := json.Unmarshal(u.Identifiers, &b.Identifiers); err != nil {
 		return nil, err

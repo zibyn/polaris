@@ -204,7 +204,15 @@ func (s *Service) authorize(api huma.API) func(huma.Context, func(huma.Context))
 		}
 		// An M2M Application's token has its client_id as sub, and it holds
 		// Roles on the API that the User tables know nothing about.
-		call := caller{sub: sub, permissions: c.Permissions, satisfied: twofactor.Satisfied(c.TwoFactor, c.HasPasskey, c.PasskeyLogin), twoFactor: c.TwoFactor}
+		var facts twofactor.Factors
+		if c.Admin {
+			facts, err = s.twoFactor.SecondFactors(ctx.Context(), sub)
+			if err != nil {
+				_ = huma.WriteErr(api, ctx, http.StatusInternalServerError, "internal error")
+				return
+			}
+		}
+		call := caller{sub: sub, permissions: c.Permissions, satisfied: facts.Satisfied(), twoFactor: facts.On}
 		required, admin := c.TwoFactorRequired, c.Admin
 		if !admin {
 			a, err := s.q.M2MCaller(ctx.Context(), sqlc.M2MCallerParams{ClientID: sub, Api: identity.ManagementAPI})
@@ -369,7 +377,11 @@ func (s *Service) getUser(ctx context.Context, in *struct {
 	} else if err != nil {
 		return nil, err
 	}
-	u, err := userDetail(r)
+	facts, err := s.twoFactor.SecondFactors(ctx, in.Sub)
+	if err != nil {
+		return nil, err
+	}
+	u, err := userDetail(r, facts)
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +393,7 @@ func (s *Service) getUser(ctx context.Context, in *struct {
 
 // userDetail is a User's page: the User themselves plus what only their own
 // page shows.
-func userDetail(r sqlc.GetUserRow) (UserDetail, error) {
+func userDetail(r sqlc.GetUserRow, facts twofactor.Factors) (UserDetail, error) {
 	u, err := user(r.ID, r.CreatedAt.Time, r.DisabledAt, r.Pending, r.Identifiers, r.Roles)
 	if err != nil {
 		return UserDetail{}, err
@@ -389,10 +401,10 @@ func userDetail(r sqlc.GetUserRow) (UserDetail, error) {
 	return UserDetail{
 		User:               u,
 		HasPassword:        r.HasPassword,
-		TwoFactor:          r.TwoFactor,
-		TwoFactorOrPasskey: twofactor.Satisfied(r.TwoFactor, r.HasPasskey, r.PasskeyLogin),
-		SMSFactor:          r.SmsFactor,
-		EmailFactor:        r.EmailFactor,
+		TwoFactor:          facts.On,
+		TwoFactorOrPasskey: facts.Satisfied(),
+		SMSFactor:          facts.SMS,
+		EmailFactor:        facts.Email,
 		Invite:             invite(r),
 	}, nil
 }

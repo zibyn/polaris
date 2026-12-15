@@ -28,18 +28,21 @@ SELECT enabled_at FROM two_factor WHERE user_id = $1;
 INSERT INTO two_factor (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING;
 
 -- name: SecondFactorsOf :one
--- What sub has to pass 两步验证 with besides the recovery codes
--- (twofactor.Factors).
+-- The raw facts behind twofactor.Factors, the one query every caller reads
+-- them from (login, the account center and the management console). SMS and
+-- Email are added as a second factor; SMSChannel and EmailChannel are
+-- whether the Channel that sends its code is configured. Admin is whether
+-- sub holds a Management API Role, AdminsNeedTwoFactor the instance setting.
 SELECT EXISTS (SELECT 1 FROM two_factor t WHERE t.user_id = @sub) AS two_factor,
        EXISTS (SELECT 1 FROM totp_credentials c WHERE c.user_id = @sub AND c.confirmed_at IS NOT NULL) AS totp,
-       EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = @sub) AS passkey,
+       (SELECT count(*) FROM passkeys p WHERE p.user_id = @sub) AS passkeys,
        s.passkey_login,
-       -- A phone number or email added as a factor counts while its Channel
-       -- is configured: what could send it a code.
-       EXISTS (SELECT 1 FROM identifiers i JOIN channels ch ON ch.kind = i.kind
-               WHERE i.user_id = @sub AND i.kind = 'phone' AND i.second_factor) AS sms,
-       EXISTS (SELECT 1 FROM identifiers i JOIN channels ch ON ch.kind = i.kind
-               WHERE i.user_id = @sub AND i.kind = 'email' AND i.second_factor) AS email
+       EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = @sub AND i.kind = 'phone' AND i.second_factor) AS sms,
+       EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = @sub AND i.kind = 'email' AND i.second_factor) AS email,
+       EXISTS (SELECT 1 FROM channels ch WHERE ch.kind = 'phone') AS sms_channel,
+       EXISTS (SELECT 1 FROM channels ch WHERE ch.kind = 'email') AS email_channel,
+       s.admins_need_two_factor,
+       EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = @sub AND r.api = 'urn:polaris:management-api') AS admin
 FROM settings s;
 
 -- name: SetIdentifierSecondFactor :execrows

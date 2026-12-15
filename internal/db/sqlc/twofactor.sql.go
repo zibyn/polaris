@@ -189,38 +189,49 @@ func (q *Queries) SecondFactorIdentifier(ctx context.Context, arg SecondFactorId
 const secondFactorsOf = `-- name: SecondFactorsOf :one
 SELECT EXISTS (SELECT 1 FROM two_factor t WHERE t.user_id = $1) AS two_factor,
        EXISTS (SELECT 1 FROM totp_credentials c WHERE c.user_id = $1 AND c.confirmed_at IS NOT NULL) AS totp,
-       EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = $1) AS passkey,
+       (SELECT count(*) FROM passkeys p WHERE p.user_id = $1) AS passkeys,
        s.passkey_login,
-       -- A phone number or email added as a factor counts while its Channel
-       -- is configured: what could send it a code.
-       EXISTS (SELECT 1 FROM identifiers i JOIN channels ch ON ch.kind = i.kind
-               WHERE i.user_id = $1 AND i.kind = 'phone' AND i.second_factor) AS sms,
-       EXISTS (SELECT 1 FROM identifiers i JOIN channels ch ON ch.kind = i.kind
-               WHERE i.user_id = $1 AND i.kind = 'email' AND i.second_factor) AS email
+       EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = $1 AND i.kind = 'phone' AND i.second_factor) AS sms,
+       EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = $1 AND i.kind = 'email' AND i.second_factor) AS email,
+       EXISTS (SELECT 1 FROM channels ch WHERE ch.kind = 'phone') AS sms_channel,
+       EXISTS (SELECT 1 FROM channels ch WHERE ch.kind = 'email') AS email_channel,
+       s.admins_need_two_factor,
+       EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = $1 AND r.api = 'urn:polaris:management-api') AS admin
 FROM settings s
 `
 
 type SecondFactorsOfRow struct {
-	TwoFactor    bool
-	Totp         bool
-	Passkey      bool
-	PasskeyLogin bool
-	Sms          bool
-	Email        bool
+	TwoFactor           bool
+	Totp                bool
+	Passkeys            int64
+	PasskeyLogin        bool
+	Sms                 bool
+	Email               bool
+	SmsChannel          bool
+	EmailChannel        bool
+	AdminsNeedTwoFactor bool
+	Admin               bool
 }
 
-// What sub has to pass 两步验证 with besides the recovery codes
-// (twofactor.Factors).
+// The raw facts behind twofactor.Factors, the one query every caller reads
+// them from (login, the account center and the management console). SMS and
+// Email are added as a second factor; SMSChannel and EmailChannel are
+// whether the Channel that sends its code is configured. Admin is whether
+// sub holds a Management API Role, AdminsNeedTwoFactor the instance setting.
 func (q *Queries) SecondFactorsOf(ctx context.Context, sub string) (SecondFactorsOfRow, error) {
 	row := q.db.QueryRow(ctx, secondFactorsOf, sub)
 	var i SecondFactorsOfRow
 	err := row.Scan(
 		&i.TwoFactor,
 		&i.Totp,
-		&i.Passkey,
+		&i.Passkeys,
 		&i.PasskeyLogin,
 		&i.Sms,
 		&i.Email,
+		&i.SmsChannel,
+		&i.EmailChannel,
+		&i.AdminsNeedTwoFactor,
+		&i.Admin,
 	)
 	return i, err
 }

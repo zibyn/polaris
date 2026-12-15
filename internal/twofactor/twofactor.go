@@ -169,28 +169,49 @@ func (f Factor) Kind() string { return codeFactors[f].kind }
 func (f Factor) AMR() string { return codeFactors[f].amr }
 
 // Factors is what a User has to pass 两步验证 with besides a 恢复码: the one
-// place that weighs them (ADR 0037, 0038).
+// place that weighs them (ADR 0037, 0038), mapped from SecondFactorsOf.
 type Factors struct {
 	// On: 两步验证 is on. TOTP: a confirmed one.
 	On, TOTP bool
-	// Passkey: the User has one; PasskeyLogin: the instance offers Passkey
-	// login.
-	Passkey, PasskeyLogin bool
-	// SMS, Email: the User added their phone number, their email, and its
-	// Channel is configured.
-	SMS, Email bool
+	// Passkeys: how many the User has; PasskeyLogin: the instance offers
+	// Passkey login.
+	Passkeys     int64
+	PasskeyLogin bool
+	// SMS, Email: the User added their phone number, their email, as a
+	// second factor; SMSChannel, EmailChannel: its Channel is configured.
+	SMS, Email               bool
+	SMSChannel, EmailChannel bool
+	// Admin: the User holds a Management API Role; AdminsNeedTwoFactor: the
+	// instance's 管理员必须启用两步验证或 Passkey setting.
+	Admin, AdminsNeedTwoFactor bool
+}
+
+// Added reports whether g is added to the User.
+func (f Factors) Added(g Factor) bool {
+	switch g {
+	case FactorTOTP:
+		return f.TOTP
+	case FactorPasskey:
+		return f.Passkeys > 0
+	case FactorSMS:
+		return f.SMS
+	case FactorEmail:
+		return f.Email
+	}
+	return false
 }
 
 // Usable is what 两步验证 takes now, in this order: the TOTP, a Passkey
 // while the instance offers Passkey login, a code to the phone number, to
-// the email. A 恢复码 goes wherever a TOTP code does. Empty while 两步验证
-// is on: no factor is left, which removing one must not lead to.
+// the email while its Channel is configured. A 恢复码 goes wherever a TOTP
+// code does. Empty while 两步验证 is on: no factor is left, which removing
+// one must not lead to.
 func (f Factors) Usable() []Factor {
 	var u []Factor
 	for _, c := range []struct {
 		ok bool
 		f  Factor
-	}{{f.TOTP, FactorTOTP}, {f.Passkey && f.PasskeyLogin, FactorPasskey}, {f.SMS, FactorSMS}, {f.Email, FactorEmail}} {
+	}{{f.TOTP, FactorTOTP}, {f.Passkeys > 0 && f.PasskeyLogin, FactorPasskey}, {f.SMS && f.SMSChannel, FactorSMS}, {f.Email && f.EmailChannel, FactorEmail}} {
 		if c.ok {
 			u = append(u, c.f)
 		}
@@ -198,12 +219,59 @@ func (f Factors) Usable() []Factor {
 	return u
 }
 
+// UsableFactor reports whether g is usable now.
+func (f Factors) UsableFactor(g Factor) bool { return slices.Contains(f.Usable(), g) }
+
 // Last is whether removing g would leave 两步验证 on with no usable factor:
-// g is the only one. A factor not usable now (its Channel gone, Passkey login
-// off) is never Last: removing it leaves Usable as it was. Weigh it before
-// the removal, in the same SERIALIZABLE transaction.
+// g is the only one. A Passkey is counted: removing one of two leaves the
+// other. A factor not usable now (its Channel gone, Passkey login off) is
+// never Last: removing it leaves Usable as it was. Weigh it before the
+// removal, in the same SERIALIZABLE transaction.
 func (f Factors) Last(g Factor) bool {
-	return f.On && slices.Equal(f.Usable(), []Factor{g})
+	if !f.On {
+		return false
+	}
+	u := f.Usable()
+	if len(u) != 1 || u[0] != g {
+		return false
+	}
+	if g == FactorPasskey {
+		return f.Passkeys == 1
+	}
+	return true
+}
+
+// RemovalBlocked is why removing g is refused (409), or nil when it is
+// allowed: ErrLastTOTP for a TOTP, ErrLastFactor for the others, when g is
+// 两步验证's Last.
+func (f Factors) RemovalBlocked(g Factor) error {
+	if !f.Last(g) {
+		return nil
+	}
+	if g == FactorTOTP {
+		return ErrLastTOTP
+	}
+	return ErrLastFactor
+}
+
+// AdminKeeps reports whether removing g would leave an admin who must
+// satisfy 管理员必须启用两步验证或 Passkey without a Passkey to satisfy it.
+func (f Factors) AdminKeeps(g Factor) bool {
+	return g == FactorPasskey && f.Admin && f.AdminsNeedTwoFactor && f.PasskeyLogin && !f.On && f.Passkeys == 1
+}
+
+// AdminKeepsTwoFactor reports whether turning 两步验证 off is refused because
+// the User is an admin subject to 管理员必须启用两步验证或 Passkey with no
+// Passkey to satisfy it.
+func (f Factors) AdminKeepsTwoFactor() bool {
+	return f.Admin && f.AdminsNeedTwoFactor && !(f.PasskeyLogin && f.Passkeys > 0)
+}
+
+// Satisfied is 两步验证或 Passkey: what 管理员必须启用两步验证或 Passkey asks of
+// an admin. 两步验证 on always counts, a Passkey only while the instance
+// offers Passkey login.
+func (f Factors) Satisfied() bool {
+	return f.On || f.PasskeyLogin && f.Passkeys > 0
 }
 
 // SecondStep is what the second step of a login whose first factor is amr
@@ -230,7 +298,11 @@ func (s *Store) SecondFactors(ctx context.Context, sub string) (Factors, error) 
 // must hold against concurrent changes (run it SERIALIZABLE).
 func SecondFactors(ctx context.Context, q *sqlc.Queries, sub string) (Factors, error) {
 	r, err := q.SecondFactorsOf(ctx, sub)
-	return Factors{On: r.TwoFactor, TOTP: r.Totp, Passkey: r.Passkey, PasskeyLogin: r.PasskeyLogin, SMS: r.Sms, Email: r.Email}, err
+	return Factors{
+		On: r.TwoFactor, TOTP: r.Totp, Passkeys: r.Passkeys, PasskeyLogin: r.PasskeyLogin,
+		SMS: r.Sms, Email: r.Email, SMSChannel: r.SmsChannel, EmailChannel: r.EmailChannel,
+		Admin: r.Admin, AdminsNeedTwoFactor: r.AdminsNeedTwoFactor,
+	}, err
 }
 
 // CodeTo is the phone number or email that f, a code factor, sends sub's
@@ -473,7 +545,7 @@ func (s *Store) AddCode(ctx context.Context, sub, kind string) error {
 func (s *Store) RemoveCode(ctx context.Context, sub, kind string) error {
 	return db.Serializable(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := FactorUnbound(ctx, q, sub, kind, audit.User(sub)); err != nil {
+		if err := factorUnbound(ctx, q, sub, kind, audit.User(sub)); err != nil {
 			return err
 		}
 		if n, err := q.SetIdentifierSecondFactor(ctx, sqlc.SetIdentifierSecondFactorParams{UserID: sub, Kind: kind, Added: false}); err != nil || n == 0 {
@@ -483,15 +555,30 @@ func (s *Store) RemoveCode(ctx context.Context, sub, kind string) error {
 	})
 }
 
-// FactorUnbound is sub's Identifier of kind, a second factor, about to be
-// unbound or removed as one in q's transaction (SERIALIZABLE): ErrLastFactor
-// when it is 两步验证's Last, else its removal audited as sms.removed or
-// email.removed, done by by (ADR 0038).
-func FactorUnbound(ctx context.Context, q *sqlc.Queries, sub, kind string, by audit.Actor) error {
-	if f, err := SecondFactors(ctx, q, sub); err != nil || f.Last(CodeFactor(kind)) {
-		return cmp.Or(err, error(ErrLastFactor))
+// IdentifierRemovalHook is identity's domain hook for unbinding sub's
+// Identifier of kind as a second factor: in identity's SERIALIZABLE
+// transaction it refuses with ErrLastFactor when kind's factor is 两步验证's
+// Last, else audits its removal as sms.removed or email.removed, done by by.
+// A kind that is not a second factor is left alone (ADR 0038).
+func (s *Store) IdentifierRemovalHook(sub, kind string, by audit.Actor) identity.IdentifierHook {
+	return func(ctx context.Context, tx identity.Tx) error {
+		return factorUnbound(ctx, sqlc.New(tx), sub, kind, by)
 	}
-	return writeAudit(ctx, q, string(CodeFactor(kind))+".removed", sub, by)
+}
+
+func factorUnbound(ctx context.Context, q *sqlc.Queries, sub, kind string, by audit.Actor) error {
+	g := CodeFactor(kind)
+	if g == "" {
+		return nil
+	}
+	f, err := SecondFactors(ctx, q, sub)
+	if err != nil || !f.Added(g) {
+		return err
+	}
+	if err := f.RemovalBlocked(g); err != nil {
+		return err
+	}
+	return writeAudit(ctx, q, string(g)+".removed", sub, by)
 }
 
 // confirmedTOTP is sub's TOTP, and whether it is there and confirmed.
@@ -559,8 +646,12 @@ func (s *Store) Enable(ctx context.Context, sub string) ([]string, error) {
 func (s *Store) RemoveTOTP(ctx context.Context, sub string) error {
 	return db.Serializable(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if f, err := SecondFactors(ctx, q, sub); err != nil || f.Last(FactorTOTP) {
-			return cmp.Or(err, error(ErrLastTOTP))
+		f, err := SecondFactors(ctx, q, sub)
+		if err != nil {
+			return err
+		}
+		if err := f.RemovalBlocked(FactorTOTP); err != nil {
+			return err
 		}
 		if n, err := q.DeleteConfirmedTOTP(ctx, sub); err != nil || n == 0 {
 			return cmp.Or(err, error(ErrNoTOTP))
@@ -735,13 +826,6 @@ func (s *Store) UseRecoveryCode(ctx context.Context, sub, code string) error {
 		}
 	}
 	return ErrRecoveryCode
-}
-
-// Satisfied is 两步验证或 Passkey: what 管理员必须启用两步验证或 Passkey asks of
-// an admin. 两步验证 on always counts, a Passkey only while the instance
-// offers Passkey login.
-func Satisfied(twoFactor, hasPasskey, passkeyLogin bool) bool {
-	return twoFactor || passkeyLogin && hasPasskey
 }
 
 // NormalizeRecoveryCode is a 恢复码 as kept: lowercase, no dash or spaces.

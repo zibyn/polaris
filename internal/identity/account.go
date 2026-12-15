@@ -30,7 +30,7 @@ func (s *Store) SetPassword(ctx context.Context, sub, password string) error {
 	if err != nil {
 		return err
 	}
-	return s.changeLoginPaths(ctx, sub, func(q *sqlc.Queries) error {
+	return s.changeLoginPaths(ctx, sub, func(_ pgx.Tx, q *sqlc.Queries) error {
 		paths, err := q.LoginPaths(ctx, sub)
 		if err != nil {
 			return err
@@ -45,24 +45,30 @@ func (s *Store) SetPassword(ctx context.Context, sub, password string) error {
 // RemovePassword deletes the User's password, unless it is their last way
 // to sign in.
 func (s *Store) RemovePassword(ctx context.Context, sub string) error {
-	return s.changeLoginPaths(ctx, sub, func(q *sqlc.Queries) error {
+	return s.changeLoginPaths(ctx, sub, func(_ pgx.Tx, q *sqlc.Queries) error {
 		return bound(q.RemovePassword(ctx, sub))
 	})
 }
 
+// Tx is identity's transaction handle passed to a domain hook, so another
+// package can run its queries in the same SERIALIZABLE transaction without
+// identity's exported API naming sqlc (ADR 0018).
+type Tx interface{ pgx.Tx }
+
+// IdentifierHook runs in RemoveIdentifier's SERIALIZABLE transaction just
+// before the Identifier is deleted. It sees the pre-removal state and holds
+// its invariant against concurrent removals.
+type IdentifierHook func(ctx context.Context, tx Tx) error
+
 // RemoveIdentifier unbinds the User's Identifier of kind, unless it is their
-// last way to sign in. When it is a second factor, factorGoing runs in the
-// same transaction just before it goes (twofactor.FactorUnbound).
-func (s *Store) RemoveIdentifier(ctx context.Context, sub, kind string, factorGoing func(*sqlc.Queries) error) error {
-	return s.changeLoginPaths(ctx, sub, func(q *sqlc.Queries) error {
-		_, err := q.SecondFactorIdentifier(ctx, sqlc.SecondFactorIdentifierParams{UserID: sub, Kind: kind})
-		if err == nil {
-			err = factorGoing(q)
-		} else if errors.Is(err, pgx.ErrNoRows) {
-			err = nil
-		}
-		if err != nil {
-			return err
+// last way to sign in. before, when not nil, runs in the same transaction
+// just before it goes (twofactor.IdentifierRemovalHook).
+func (s *Store) RemoveIdentifier(ctx context.Context, sub, kind string, before IdentifierHook) error {
+	return s.changeLoginPaths(ctx, sub, func(tx pgx.Tx, q *sqlc.Queries) error {
+		if before != nil {
+			if err := before(ctx, tx); err != nil {
+				return err
+			}
 		}
 		return bound(q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: sub, Kind: kind}))
 	})
@@ -73,7 +79,7 @@ func (s *Store) RemoveIdentifier(ctx context.Context, sub, kind string, factorGo
 // and the binding's sealed token. Audited as done by by.
 func (s *Store) RemoveExternalIdentity(ctx context.Context, sub, provider string, by audit.Actor) (subject string, sealedToken []byte, err error) {
 	var row sqlc.RemoveExternalIdentityRow
-	err = s.changeLoginPaths(ctx, sub, func(q *sqlc.Queries) error {
+	err = s.changeLoginPaths(ctx, sub, func(_ pgx.Tx, q *sqlc.Queries) error {
 		var err error
 		row, err = q.RemoveExternalIdentity(ctx, sqlc.RemoveExternalIdentityParams{UserID: sub, Provider: provider, ByID: by.ID, ByType: by.Type})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -123,10 +129,10 @@ func otherLoginPath(paths sqlc.LoginPathsRow) bool {
 // password, or an External Identity at an enabled Provider. SERIALIZABLE,
 // not a lock: of two changes at once that each leave a path the other takes
 // away, one is run again and refused.
-func (s *Store) changeLoginPaths(ctx context.Context, sub string, change func(*sqlc.Queries) error) error {
+func (s *Store) changeLoginPaths(ctx context.Context, sub string, change func(tx pgx.Tx, q *sqlc.Queries) error) error {
 	return db.Serializable(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := change(q); err != nil {
+		if err := change(tx, q); err != nil {
 			return err
 		}
 		paths, err := q.LoginPaths(ctx, sub)

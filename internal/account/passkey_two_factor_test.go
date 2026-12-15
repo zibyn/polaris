@@ -12,15 +12,7 @@ import (
 // twoFactorTOTP is whether me says the User has a TOTP.
 func (e *env) twoFactorTOTP(tok string) bool {
 	e.t.Helper()
-	var got struct {
-		TwoFactor struct {
-			TOTP bool `json:"totp"`
-		} `json:"twoFactor"`
-	}
-	if c := e.call("GET", tok, "/v1/account/me", nil, &got); c != 200 {
-		e.t.Fatalf("me: %d", c)
-	}
-	return got.TwoFactor.TOTP
+	return e.twoFactorFacts(tok).Factors["totp"].Added
 }
 
 // A User with a Passkey and no TOTP turns 两步验证 on with the Passkey

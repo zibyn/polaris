@@ -150,46 +150,115 @@ test("recovery codes download as a text file, one per line", () => {
 	);
 });
 
-// factors is a User with none added, the Channels configured.
-const factors = {
-	totp: false,
-	sms: false,
-	email: false,
-	smsChannel: true,
-	emailChannel: true,
-};
+const fact = (
+	over: Partial<{
+		added: boolean;
+		usable: boolean;
+		removable: boolean;
+		blocked?: string;
+	}> = {},
+) => ({ added: false, usable: false, removable: false, ...over });
 
-// meUser is the part of the Account API's /me the reauthentication choices
-// come from.
-const meUser = (over: Partial<Parameters<typeof reauthChoices>[0]> = {}) => ({
-	identifiers: [{ kind: "phone" }],
-	hasPassword: false,
-	passwordAllowed: false,
-	passkeyLogin: true,
-	twoFactor: { ...factors, enabled: false },
+const facts = (
+	over: Partial<{
+		totp: ReturnType<typeof fact>;
+		passkey: ReturnType<typeof fact>;
+		sms: ReturnType<typeof fact>;
+		email: ReturnType<typeof fact>;
+	}> = {},
+) => ({
+	totp: fact(),
+	passkey: fact(),
+	sms: fact(),
+	email: fact(),
 	...over,
 });
 
-test("reauthentication offers a Passkey only to a User who has one", () => {
-	assert.deepEqual(reauthChoices(meUser(), false, true), ["phone"]);
-	assert.deepEqual(reauthChoices(meUser(), true, true), ["passkey", "phone"]);
-	// A browser that cannot run the ceremony is offered no Passkey.
-	assert.deepEqual(reauthChoices(meUser(), true, false), ["phone"]);
-	// Nor is anyone while the instance has Passkey login off.
-	assert.deepEqual(reauthChoices(meUser({ passkeyLogin: false }), true, true), [
-		"phone",
-	]);
+// meUser is the part of the Account API's /me the reauthentication choices
+// come from; the facts come from the server.
+const meUser = (
+	over: Partial<{
+		identifiers: { kind: string }[];
+		hasPassword: boolean;
+		passwordAllowed: boolean;
+		twoFactor: {
+			enabled: boolean;
+			factors: ReturnType<typeof facts>;
+		};
+	}> = {},
+) => ({
+	identifiers: [{ kind: "phone" }],
+	hasPassword: false,
+	passwordAllowed: false,
+	twoFactor: { enabled: false, factors: facts() },
+	...over,
 });
 
-test("with 两步验证 on, a Passkey joins the TOTP as a way to reauthenticate", () => {
+test("reauthentication offers a Passkey only when the server says it is usable", () => {
+	assert.deepEqual(reauthChoices(meUser(), true), ["phone"]);
+	assert.deepEqual(
+		reauthChoices(
+			meUser({
+				twoFactor: {
+					enabled: false,
+					factors: facts({ passkey: fact({ added: true, usable: true }) }),
+				},
+			}),
+			true,
+		),
+		["passkey", "phone"],
+	);
+	// A browser that cannot run the ceremony is offered no Passkey.
+	assert.deepEqual(
+		reauthChoices(
+			meUser({
+				twoFactor: {
+					enabled: false,
+					factors: facts({ passkey: fact({ added: true, usable: true }) }),
+				},
+			}),
+			false,
+		),
+		["phone"],
+	);
+	// Nor is anyone while the server says Passkey login is off.
+	assert.deepEqual(
+		reauthChoices(
+			meUser({
+				twoFactor: {
+					enabled: false,
+					factors: facts({ passkey: fact({ added: true, usable: false }) }),
+				},
+			}),
+			true,
+		),
+		["phone"],
+	);
+});
+
+test("with 两步验证 on, a usable Passkey joins the TOTP as a way to reauthenticate", () => {
 	const twoFactor = {
-		twoFactor: { ...factors, enabled: true, totp: true },
+		twoFactor: {
+			enabled: true,
+			factors: facts({ totp: fact({ added: true, usable: true }) }),
+		},
 	};
-	assert.deepEqual(reauthChoices(meUser(twoFactor), false, true), ["totp"]);
-	assert.deepEqual(reauthChoices(meUser(twoFactor), true, true), [
-		"passkey",
-		"totp",
-	]);
+	assert.deepEqual(reauthChoices(meUser(twoFactor), true), ["totp"]);
+	assert.deepEqual(
+		reauthChoices(
+			meUser({
+				twoFactor: {
+					enabled: true,
+					factors: facts({
+						totp: fact({ added: true, usable: true }),
+						passkey: fact({ added: true, usable: true }),
+					}),
+				},
+			}),
+			true,
+		),
+		["passkey", "totp"],
+	);
 });
 
 test("a nickname is at most 32 characters with no control characters; empty clears it", () => {
@@ -229,31 +298,39 @@ test("an avatar is a JPEG, PNG or WebP of at most 5 MB", () => {
 
 test("with 两步验证 on by a Passkey alone, a recovery code joins the Passkey", () => {
 	const twoFactor = {
-		twoFactor: { ...factors, enabled: true },
+		twoFactor: {
+			enabled: true,
+			factors: facts({ passkey: fact({ added: true, usable: true }) }),
+		},
 	};
-	assert.deepEqual(reauthChoices(meUser(twoFactor), true, true), [
+	assert.deepEqual(reauthChoices(meUser(twoFactor), true), [
 		"passkey",
 		"recovery",
 	]);
 });
 
-test("with 两步验证 on, a code goes only to a phone number or email added as a factor", () => {
+test("with 两步验证 on, a code goes only to a server-usable code factor", () => {
 	const me = meUser({
 		identifiers: [{ kind: "phone" }, { kind: "email" }],
-		twoFactor: { ...factors, enabled: true, sms: true },
+		twoFactor: {
+			enabled: true,
+			factors: facts({ sms: fact({ added: true, usable: true }) }),
+		},
 	});
-	assert.deepEqual(reauthChoices(me, false, true), ["phone", "recovery"]);
+	assert.deepEqual(reauthChoices(me, true), ["phone", "recovery"]);
 	const both = meUser({
 		identifiers: [{ kind: "phone" }, { kind: "email" }],
 		twoFactor: {
-			...factors,
 			enabled: true,
-			totp: true,
-			sms: true,
-			email: true,
+			factors: facts({
+				totp: fact({ added: true, usable: true }),
+				passkey: fact({ added: true, usable: true }),
+				sms: fact({ added: true, usable: true }),
+				email: fact({ added: true, usable: true }),
+			}),
 		},
 	});
-	assert.deepEqual(reauthChoices(both, true, true), [
+	assert.deepEqual(reauthChoices(both, true), [
 		"passkey",
 		"totp",
 		"phone",
@@ -261,120 +338,148 @@ test("with 两步验证 on, a code goes only to a phone number or email added as
 	]);
 });
 
-test("两步验证 turns on with a Passkey only while one counts", () => {
-	const off = {
-		passkeyLogin: true,
-		twoFactor: { ...factors, enabled: false },
-	};
-	assert.deepEqual(twoFactorActions(off, 1), ["enable", "enable-totp"]);
-	assert.deepEqual(twoFactorActions(off, 0), ["enable-totp"]);
-	assert.deepEqual(twoFactorActions({ ...off, passkeyLogin: false }, 1), [
-		"enable-totp",
-	]);
-});
-
-test("两步验证 turns on with the phone number or email added, Passkey login off or not", () => {
-	const off = (sms: boolean, email: boolean) => ({
-		passkeyLogin: false,
-		twoFactor: { ...factors, enabled: false, sms, email },
+test("两步验证 turns on with other factors only while the server says they are usable", () => {
+	const off = (factorsOver = {}) => ({
+		twoFactor: { enabled: false, factors: facts(factorsOver) },
 	});
-	assert.deepEqual(twoFactorActions(off(true, false), 0), [
-		"enable",
-		"enable-totp",
-	]);
-	assert.deepEqual(twoFactorActions(off(false, true), 0), [
-		"enable",
-		"enable-totp",
-	]);
-	assert.deepEqual(otherFactors(off(true, true), 1), ["短信", "邮箱"]);
-});
-
-test("with 两步验证 on, the TOTP is removed while an SMS factor is left", () => {
-	const on = {
-		passkeyLogin: true,
-		twoFactor: { ...factors, enabled: true, totp: true, sms: true },
-	};
-	assert.deepEqual(twoFactorActions(on, 0), [
-		"remove-totp",
-		"regenerate",
-		"disable",
-	]);
-});
-
-test("the one factor of 两步验证 left can't be removed (409)", () => {
-	const me = (over: Partial<typeof factors>) => ({
-		passkeyLogin: true,
-		twoFactor: { ...factors, enabled: true, ...over },
-	});
-	assert.match(lastCodeFactorNote(me({ sms: true }), 0, "phone") ?? "", /唯一/);
-	assert.equal(
-		lastCodeFactorNote(me({ sms: true, email: true }), 0, "phone"),
-		undefined,
+	assert.deepEqual(
+		twoFactorActions(off({ passkey: fact({ added: true, usable: true }) })),
+		["enable", "enable-totp"],
 	);
-	assert.equal(lastCodeFactorNote(me({ sms: true }), 1, "phone"), undefined);
-	assert.equal(
-		lastCodeFactorNote(me({ sms: true, totp: true }), 0, "phone"),
-		undefined,
+	assert.deepEqual(twoFactorActions(off()), ["enable-totp"]);
+	assert.deepEqual(
+		twoFactorActions(off({ passkey: fact({ added: true, usable: false }) })),
+		["enable-totp"],
 	);
-	assert.equal(lastPasskeyNote(me({ email: true }), 1), undefined);
+	assert.deepEqual(
+		twoFactorActions(off({ sms: fact({ added: true, usable: true }) })),
+		["enable", "enable-totp"],
+	);
+	assert.deepEqual(
+		twoFactorActions(off({ sms: fact({ added: true, usable: false }) })),
+		["enable-totp"],
+	);
+	assert.deepEqual(
+		otherFactors(
+			facts({
+				passkey: fact({ added: true, usable: true }),
+				sms: fact({ added: true, usable: true }),
+				email: fact({ added: true, usable: true }),
+			}),
+		),
+		["Passkey", "短信", "邮箱"],
+	);
 });
 
-test("with 两步验证 on, the TOTP is added, or removed while a Passkey is left", () => {
-	const on = (totp: boolean) => ({
-		passkeyLogin: true,
-		twoFactor: { ...factors, enabled: true, totp },
+test("the TOTP is added, or removed only while the server says it is removable", () => {
+	const on = (totp: ReturnType<typeof fact>) => ({
+		twoFactor: { enabled: true, factors: facts({ totp }) },
 	});
-	assert.deepEqual(twoFactorActions(on(false), 1), [
+	assert.deepEqual(
+		twoFactorActions(on(fact({ added: true, usable: true, removable: true }))),
+		["remove-totp", "regenerate", "disable"],
+	);
+	assert.deepEqual(
+		twoFactorActions(on(fact({ added: true, usable: true, removable: false }))),
+		["regenerate", "disable"],
+	);
+	assert.deepEqual(twoFactorActions(on(fact())), [
 		"add-totp",
 		"regenerate",
 		"disable",
 	]);
-	assert.deepEqual(twoFactorActions(on(true), 1), [
-		"remove-totp",
-		"regenerate",
-		"disable",
-	]);
-	assert.deepEqual(twoFactorActions(on(true), 0), ["regenerate", "disable"]);
 });
 
-test("the last Passkey of 两步验证 without a TOTP can't be deleted (409)", () => {
-	const me = (enabled: boolean, totp: boolean) => ({
-		passkeyLogin: true,
-		twoFactor: { ...factors, enabled, totp },
+test("removal notes are the server's blocked reason, shown verbatim", () => {
+	const blocked = "这是你唯一的两步验证方式,请先添加其他方式或关闭两步验证";
+	const me = (factorsOver = {}) => ({
+		twoFactor: { enabled: true, factors: facts(factorsOver) },
 	});
+	// The server says this factor is the last usable one.
 	assert.equal(
-		lastPasskeyNote(me(true, false), 1),
-		"这是你唯一的两步验证方式,请先添加其他方式或关闭两步验证",
+		lastCodeFactorNote(
+			me({
+				sms: fact({
+					added: true,
+					usable: true,
+					removable: false,
+					blocked,
+				}),
+			}),
+			"phone",
+		),
+		blocked,
 	);
 	assert.equal(
-		lastPasskeyNote({ ...me(true, false), passkeyLogin: false }, 1),
+		lastPasskeyNote(
+			me({
+				passkey: fact({
+					added: true,
+					usable: true,
+					removable: false,
+					blocked,
+				}),
+			}),
+		),
+		blocked,
+	);
+	// Usable and removable: no note.
+	assert.equal(
+		lastCodeFactorNote(
+			me({ sms: fact({ added: true, usable: true, removable: true }) }),
+			"phone",
+		),
 		undefined,
 	);
-	assert.equal(lastPasskeyNote(me(true, false), 2), undefined);
-	assert.equal(lastPasskeyNote(me(true, true), 1), undefined);
-	assert.equal(lastPasskeyNote(me(false, false), 1), undefined);
+	assert.equal(
+		lastPasskeyNote(
+			me({ passkey: fact({ added: true, usable: true, removable: true }) }),
+		),
+		undefined,
+	);
+	// Not added: no note.
+	assert.equal(lastCodeFactorNote(me(), "phone"), undefined);
+	assert.equal(lastPasskeyNote(me()), undefined);
 });
 
-test("a phone number or email added while its Channel is gone counts for nothing", () => {
+test("an unusable code factor is removable and excluded from other factors", () => {
+	const blocked = "这是你唯一的两步验证方式,请先添加其他方式或关闭两步验证";
 	const me = {
 		identifiers: [{ kind: "phone" }, { kind: "email" }],
 		hasPassword: true,
 		passwordAllowed: true,
-		passkeyLogin: true,
 		twoFactor: {
-			...factors,
 			enabled: true,
-			sms: true,
-			email: true,
-			smsChannel: false,
+			factors: facts({
+				sms: fact({ added: true, usable: false, removable: true }),
+				email: fact({
+					added: true,
+					usable: true,
+					removable: false,
+					blocked,
+				}),
+			}),
 		},
 	};
-	assert.deepEqual(otherFactors(me, 0), ["邮箱"]);
-	// The phone number goes as it changes nothing; the email is all that's left.
-	assert.equal(lastCodeFactorNote(me, 0, "phone"), undefined);
-	assert.match(lastCodeFactorNote(me, 0, "email") ?? "", /唯一/);
-	assert.deepEqual(reauthChoices(me, false, true), ["email", "recovery"]);
-	// With the email Channel gone too, the last Passkey is all 两步验证 has.
-	const none = { ...me, twoFactor: { ...me.twoFactor, emailChannel: false } };
-	assert.match(lastPasskeyNote(none, 1) ?? "", /唯一/);
+	assert.deepEqual(otherFactors(me.twoFactor.factors), ["邮箱"]);
+	assert.equal(lastCodeFactorNote(me, "phone"), undefined);
+	assert.equal(lastCodeFactorNote(me, "email"), blocked);
+	assert.deepEqual(reauthChoices(me, true), ["email", "recovery"]);
+	// With the last usable code factor gone from the facts, Passkey's server
+	// blocked reason still renders verbatim.
+	const none = {
+		...me,
+		twoFactor: {
+			enabled: true,
+			factors: facts({
+				passkey: fact({
+					added: true,
+					usable: true,
+					removable: false,
+					blocked,
+				}),
+			}),
+		},
+	};
+	assert.equal(lastPasskeyNote(none), blocked);
 });

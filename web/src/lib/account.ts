@@ -1,6 +1,7 @@
 // Account center form rules, copies of the Account API's simple ones
 // (internal/identity). Pure TypeScript: tested with node --test.
 import { z } from "zod";
+import type { FactorFacts, TwoFactorFacts } from "./account-api.ts";
 
 const phone = z
 	.string()
@@ -86,35 +87,33 @@ export const reauthMethods = {
 
 export type ReauthMethod = keyof typeof reauthMethods;
 
-// reauthChoices is the ways of reauthenticating to offer a User: a Passkey
-// when the instance offers Passkey login, they have one and the browser can
-// run the ceremony, then — with 两步验证 on — their TOTP, the codes to the
-// phone number and email they added as factors, and a recovery code when
-// they have no TOTP; or otherwise the codes to their Identifiers and their
-// password. A Passkey itself passes 两步验证.
+// reauthChoices is the ways of reauthenticating to offer a User, a pure
+// mapping of the server-evaluated /me facts: a Passkey when the server says
+// it is usable and the browser can run the ceremony; with 两步验证 on, the
+// TOTP, codes to phone/email factors the server says are usable, and a
+// recovery code when there is no TOTP; otherwise codes to their Identifiers
+// and their password.
 export const reauthChoices = (
 	me: {
 		identifiers: { kind: string }[];
 		hasPassword: boolean;
 		passwordAllowed: boolean;
-		passkeyLogin: boolean;
-		twoFactor: CodeFactors & { enabled: boolean; totp: boolean };
+		twoFactor: { enabled: boolean; factors: TwoFactorFacts };
 	},
-	hasPasskey: boolean,
 	supported: boolean,
 ): ReauthChoice[] => {
+	const f = me.twoFactor.factors;
 	const passkey: ReauthChoice[] =
-		hasPasskey && me.passkeyLogin && supported ? ["passkey"] : [];
+		f.passkey.usable && supported ? ["passkey"] : [];
 	const codes = me.identifiers
 		.map((i) => i.kind)
 		.filter((k): k is "phone" | "email" => k !== "username");
-	const tf = me.twoFactor;
-	if (tf.enabled)
+	if (me.twoFactor.enabled)
 		return [
 			...passkey,
-			...(tf.totp ? ["totp" as const] : []),
-			...codes.filter((k) => codeFactor(tf, k)),
-			...(tf.totp ? [] : ["recovery" as const]),
+			...(f.totp.usable ? ["totp" as const] : []),
+			...codes.filter((k) => (k === "phone" ? f.sms.usable : f.email.usable)),
+			...(f.totp.usable ? [] : ["recovery" as const]),
 		];
 	const password: ReauthChoice[] =
 		me.hasPassword && me.passwordAllowed ? ["password"] : [];
@@ -190,32 +189,13 @@ export const providerReturn = (
 	return null;
 };
 
-// CodeFactors is what /me says of the phone number and email as factors.
-type CodeFactors = {
-	sms: boolean;
-	email: boolean;
-	smsChannel: boolean;
-	emailChannel: boolean;
-};
-
-// codeFactor is whether the phone number or email counts as a factor: added,
-// its Channel configured (twofactor.Factors).
-export const codeFactor = (tf: CodeFactors, kind: "phone" | "email") =>
-	kind === "phone" ? tf.sms && tf.smsChannel : tf.email && tf.emailChannel;
-
-type TwoFactorState = {
-	passkeyLogin: boolean;
-	twoFactor: CodeFactors & { enabled: boolean; totp: boolean };
-};
-
-// otherFactors names the factors besides the TOTP that 两步验证 can be on
-// by (twofactor.Factors.Usable): a Passkey while the instance offers Passkey
-// login, the phone number and email added while their Channels are configured.
-export const otherFactors = (me: TwoFactorState, passkeys: number) =>
+// otherFactors names the factors besides the TOTP that the server says are
+// usable now, for display in the 两步验证 row.
+export const otherFactors = (factors: TwoFactorFacts) =>
 	[
-		passkeys > 0 && me.passkeyLogin && "Passkey",
-		codeFactor(me.twoFactor, "phone") && "短信",
-		codeFactor(me.twoFactor, "email") && "邮箱",
+		factors.passkey.usable && "Passkey",
+		factors.sms.usable && "短信",
+		factors.email.usable && "邮箱",
 	].filter((f): f is string => !!f);
 
 // TwoFactorAction is a button of the account center's 两步验证 row.
@@ -227,61 +207,44 @@ export type TwoFactorAction =
 	| "regenerate"
 	| "disable";
 
-// twoFactorActions is what the 两步验证 row offers. Off: turning it on by
-// the other factors (otherFactors), while there are any, or with a TOTP. On:
-// adding a TOTP, or removing it while another factor is left to pass
-// 两步验证 with; new recovery codes; turning it off.
-export const twoFactorActions = (
-	me: TwoFactorState,
-	passkeys: number,
-): TwoFactorAction[] => {
-	const other = otherFactors(me, passkeys).length > 0;
+// twoFactorActions is what the 两步验证 row offers, a pure mapping of the
+// server's enabled/added/removable facts.
+export const twoFactorActions = (me: {
+	twoFactor: { enabled: boolean; factors: TwoFactorFacts };
+}): TwoFactorAction[] => {
+	const factors = me.twoFactor.factors;
 	if (!me.twoFactor.enabled)
-		return other ? ["enable", "enable-totp"] : ["enable-totp"];
-	const totp: TwoFactorAction[] = !me.twoFactor.totp
+		return otherFactors(factors).length > 0
+			? ["enable", "enable-totp"]
+			: ["enable-totp"];
+	const totp: TwoFactorAction[] = !factors.totp.added
 		? ["add-totp"]
-		: other
+		: factors.totp.removable
 			? ["remove-totp"]
 			: [];
 	return [...totp, "regenerate", "disable"];
 };
 
-// lastCodeFactorNote is why the User's phone number or email can't be
-// removed as a factor, or undefined: 两步验证 is on and it is all it has. One
-// that counts for nothing, its Channel gone, goes changing nothing.
-// Same words as the server's 409 (twofactor.ErrLastFactor).
-export const lastCodeFactorNote = (
-	me: TwoFactorState,
-	passkeys: number,
-	kind: "phone" | "email",
-): string | undefined => {
-	if (
-		me.twoFactor.enabled &&
-		!me.twoFactor.totp &&
-		codeFactor(me.twoFactor, kind) &&
-		otherFactors(me, passkeys).length === 1
-	)
-		return "这是你唯一的两步验证方式,请先添加其他方式或关闭两步验证";
-};
+// removalNote is the server's 409 reason for a factor that is added and not
+// removable, or undefined when it may go.
+const removalNote = (factor: FactorFacts) =>
+	factor.added && !factor.removable ? factor.blocked : undefined;
 
-// lastPasskeyNote is why the User's Passkey can't be deleted, or undefined:
-// it is their last, and 两步验证 is on with no TOTP, phone number or email.
-// With Passkey login off it is no factor, and deleting it changes nothing.
-// Same words as the server's 409 (passkey.ErrLastPasskey).
-export const lastPasskeyNote = (
-	me: TwoFactorState,
-	passkeys: number,
-): string | undefined => {
-	if (
-		me.passkeyLogin &&
-		me.twoFactor.enabled &&
-		!me.twoFactor.totp &&
-		!codeFactor(me.twoFactor, "phone") &&
-		!codeFactor(me.twoFactor, "email") &&
-		passkeys === 1
-	)
-		return "这是你唯一的两步验证方式,请先添加其他方式或关闭两步验证";
-};
+// lastCodeFactorNote is why the User's phone number or email factor can't be
+// removed, verbatim from the server's facts.
+export const lastCodeFactorNote = (
+	me: { twoFactor: { factors: TwoFactorFacts } },
+	kind: "phone" | "email",
+) =>
+	removalNote(
+		kind === "phone" ? me.twoFactor.factors.sms : me.twoFactor.factors.email,
+	);
+
+// lastPasskeyNote is why the User's Passkey can't be deleted, verbatim from
+// the server's facts.
+export const lastPasskeyNote = (me: {
+	twoFactor: { factors: TwoFactorFacts };
+}) => removalNote(me.twoFactor.factors.passkey);
 
 // recoveryCodesText is the file the recovery codes download as.
 export const recoveryCodesText = (host: string, codes: string[]) =>

@@ -881,17 +881,25 @@ function Passkeys({ me, guard }: { me: Me; guard: Guard }) {
 			});
 		},
 		onSuccess: async () => {
-			await queryClient.invalidateQueries(passkeysQuery);
+			await Promise.all([
+				queryClient.invalidateQueries(passkeysQuery),
+				queryClient.invalidateQueries(meQuery),
+			]);
 			saved();
 		},
 		onError: failed("添加 Passkey 失败"),
 	});
 	const remove = useMutation({
 		mutationFn: (id: string) => api(`/passkeys/${id}`, { method: "DELETE" }),
-		onSuccess: () => queryClient.invalidateQueries(passkeysQuery),
+		onSuccess: async () => {
+			await Promise.all([
+				queryClient.invalidateQueries(passkeysQuery),
+				queryClient.invalidateQueries(meQuery),
+			]);
+		},
 		onError: failed("删除 Passkey 失败"),
 	});
-	const lastNote = lastPasskeyNote(me, passkeys.length);
+	const lastNote = lastPasskeyNote(me);
 	return (
 		<>
 			{passkeys.map((p, i) => (
@@ -1030,7 +1038,6 @@ function TwoFactor({ me, guard }: { me: Me; guard: Guard }) {
 	const [codes, setCodes] = useState<string[] | null>(null);
 	const [disabling, setDisabling] = useState(false);
 	const [removingTOTP, setRemovingTOTP] = useState(false);
-	const passkeys = useSuspenseQuery(passkeysQuery).data.passkeys.length;
 	const begin = useMutation({
 		mutationFn: () => api<TOTPSetup>("/2fa/totp", { method: "POST" }),
 		onError: failed(
@@ -1067,8 +1074,9 @@ function TwoFactor({ me, guard }: { me: Me; guard: Guard }) {
 		onSuccess: () => queryClient.invalidateQueries(meQuery),
 		onError: failed("关闭两步验证失败"),
 	});
-	const { enabled, recoveryCodesLeft, totp } = me.twoFactor;
-	const others = otherFactors(me, passkeys);
+	const { enabled, recoveryCodesLeft, factors } = me.twoFactor;
+	const totp = factors.totp.usable;
+	const others = otherFactors(factors);
 	const buttons: Record<
 		TwoFactorAction,
 		{ label: string; pending: boolean; run: () => void }
@@ -1120,7 +1128,7 @@ function TwoFactor({ me, guard }: { me: Me; guard: Guard }) {
 								.join(" · ")
 						: "开启后，验证码或密码登录还需验证器、Passkey 或另一渠道的验证码"
 				}
-				actions={twoFactorActions(me, passkeys).map((a) => (
+				actions={twoFactorActions(me).map((a) => (
 					<Button
 						key={a}
 						variant="ghost"
@@ -1174,7 +1182,6 @@ function TwoFactor({ me, guard }: { me: Me; guard: Guard }) {
 							kind={id.kind}
 							value={id.value}
 							me={me}
-							passkeys={passkeys}
 							guard={guard}
 						/>
 					),
@@ -1189,19 +1196,20 @@ function CodeFactor({
 	kind,
 	value,
 	me,
-	passkeys,
 	guard,
 }: {
 	kind: "phone" | "email";
 	value: string;
 	me: Me;
-	passkeys: number;
 	guard: Guard;
 }) {
 	const queryClient = useQueryClient();
 	const [adding, setAdding] = useState(false);
 	const [blocked, setBlocked] = useState<string>();
-	const added = kind === "phone" ? me.twoFactor.sms : me.twoFactor.email;
+	const added =
+		kind === "phone"
+			? me.twoFactor.factors.sms.added
+			: me.twoFactor.factors.email.added;
 	const name = kind === "phone" ? "短信验证" : "邮箱验证";
 	const change = useMutation({
 		mutationFn: () =>
@@ -1211,7 +1219,7 @@ function CodeFactor({
 	});
 	const run = () => {
 		if (!added) return setAdding(true);
-		const note = lastCodeFactorNote(me, passkeys, kind);
+		const note = lastCodeFactorNote(me, kind);
 		if (note) return setBlocked(note);
 		change.mutate();
 	};
@@ -1702,11 +1710,8 @@ function Reauth({
 	onClose: () => void;
 	onDone: () => void;
 }) {
-	// A Passkey's options name this User's Passkeys; there is one to offer
-	// only once the account center has loaded them.
-	const hasPasskey = useSuspenseQuery(passkeysQuery).data.passkeys.length > 0;
 	const twoFactor = me.twoFactor.enabled;
-	const choices = reauthChoices(me, hasPasskey, passkeySupported);
+	const choices = reauthChoices(me, passkeySupported);
 	// A Provider the User bound signs them in afresh, without 两步验证.
 	const viaProvider = twoFactor
 		? []
@@ -1849,7 +1854,7 @@ function Reauth({
 							}
 						/>
 						<div className="flex justify-end gap-2">
-							{twoFactor && me.twoFactor.totp && !byCode && (
+							{twoFactor && me.twoFactor.factors.totp.usable && !byCode && (
 								<Button
 									type="button"
 									variant="ghost"

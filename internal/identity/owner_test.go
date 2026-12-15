@@ -9,6 +9,8 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 )
@@ -185,7 +187,9 @@ func TestConcurrentChangesKeepInvariants(t *testing.T) {
 				return bound(q.RemoveIdentifier(ctx, sqlc.RemoveIdentifierParams{UserID: sub, Kind: kind}))
 			}
 		}
-		pair(t, ErrLastLoginPath, func(c func(*sqlc.Queries) error) error { return s.changeLoginPaths(ctx, sub, c) }, remove("email"), remove("phone"))
+		pair(t, ErrLastLoginPath, func(c func(*sqlc.Queries) error) error {
+			return s.changeLoginPaths(ctx, sub, func(_ pgx.Tx, q *sqlc.Queries) error { return c(q) })
+		}, remove("email"), remove("phone"))
 		if ids, err := s.q.UserIdentifiers(ctx, sub); err != nil || len(ids) != 1 {
 			t.Errorf("identifiers left: %v %v, want 1", ids, err)
 		}

@@ -68,9 +68,6 @@ const caller = `-- name: Caller :one
 SELECT count(*) > 0 AS admin,
        COALESCE(array_agg(DISTINCT rp.permission ORDER BY rp.permission)
                 FILTER (WHERE rp.permission IS NOT NULL), '{}')::text[] AS permissions,
-       EXISTS (SELECT 1 FROM two_factor t WHERE t.user_id = $1::text) AS two_factor,
-       EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = $1::text) AS has_passkey,
-       (SELECT passkey_login FROM settings) AS passkey_login,
        (SELECT admins_need_two_factor FROM settings) AS two_factor_required
 FROM user_roles ur LEFT JOIN role_permissions rp USING (api, role)
 WHERE ur.user_id = $1 AND ur.api = $2
@@ -85,24 +82,18 @@ type CallerParams struct {
 type CallerRow struct {
 	Admin             bool
 	Permissions       []string
-	TwoFactor         bool
-	HasPasskey        bool
-	PasskeyLogin      bool
 	TwoFactorRequired bool
 }
 
 // Holding any Role on the API makes an admin, even one with no Permissions;
-// a disabled User is none. Admins must satisfy 两步验证或 Passkey when the
-// settings say so (twofactor.Satisfied, from the facts here).
+// a disabled User is none. Their second-factor facts (twofactor.Factors)
+// come from SecondFactorsOf, the one query that reads them.
 func (q *Queries) Caller(ctx context.Context, arg CallerParams) (CallerRow, error) {
 	row := q.db.QueryRow(ctx, caller, arg.Sub, arg.Api)
 	var i CallerRow
 	err := row.Scan(
 		&i.Admin,
 		&i.Permissions,
-		&i.TwoFactor,
-		&i.HasPasskey,
-		&i.PasskeyLogin,
 		&i.TwoFactorRequired,
 	)
 	return i, err
@@ -349,11 +340,6 @@ SELECT u.id, u.created_at, u.disabled_at, u.pending,
                  FROM user_roles ur JOIN roles r ON r.api = ur.api AND r.key = ur.role
                  WHERE ur.user_id = u.id), '[]')::jsonb AS roles,
        EXISTS (SELECT 1 FROM passwords p WHERE p.user_id = u.id) AS has_password,
-       EXISTS (SELECT 1 FROM two_factor t WHERE t.user_id = u.id) AS two_factor,
-       EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = u.id) AS has_passkey,
-       (SELECT passkey_login FROM settings) AS passkey_login,
-       EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = u.id AND i.kind = 'phone' AND i.second_factor) AS sms_factor,
-       EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = u.id AND i.kind = 'email' AND i.second_factor) AS email_factor,
        -- 注册邀请现在是什么状态: 表里还挂着一条还没到期的就是「已发出」, 上
        -- 一条被本人用掉了就是「已接受」(users.invite_accepted_at), 其余
        -- 是「没发出过」——撤销过、过期了都算, 不等清理任务把那行扫掉。
@@ -372,11 +358,6 @@ type GetUserRow struct {
 	Identifiers     []byte
 	Roles           []byte
 	HasPassword     bool
-	TwoFactor       bool
-	HasPasskey      bool
-	PasskeyLogin    bool
-	SmsFactor       bool
-	EmailFactor     bool
 	InviteExpiresAt pgtype.Timestamptz
 	InviteAccepted  bool
 }
@@ -392,11 +373,6 @@ func (q *Queries) GetUser(ctx context.Context, id string) (GetUserRow, error) {
 		&i.Identifiers,
 		&i.Roles,
 		&i.HasPassword,
-		&i.TwoFactor,
-		&i.HasPasskey,
-		&i.PasskeyLogin,
-		&i.SmsFactor,
-		&i.EmailFactor,
 		&i.InviteExpiresAt,
 		&i.InviteAccepted,
 	)

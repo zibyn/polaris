@@ -41,6 +41,13 @@ const Prefix = "/v1/account"
 // action (docs/spec/identity.md#换绑与解绑).
 const recent = 10 * time.Minute
 
+// Administrator guards of 两步验证 and Passkeys, the same words in the
+// account center's server-evaluated /me facts and its 409s.
+const (
+	errAdminKeepTwoFactor = "管理员必须启用两步验证或 Passkey,你持有管理员角色,不能关闭"
+	errAdminLastPasskey   = "管理员必须启用两步验证或 Passkey,你持有管理员角色,不能删除最后一把 Passkey"
+)
+
 // DeletePath is the direct auth API's account deletion, for Apps.
 const DeletePath = "/v1/auth/delete"
 
@@ -257,25 +264,60 @@ type Provider struct {
 	Name string `json:"name"`
 }
 
-// TwoFactor is the User's 两步验证, never its secrets.
+// TwoFactor is the User's 两步验证, never its secrets. Factors is the
+// server-evaluated state of each factor, the one source the account center
+// renders (twofactor.Factors): no client derives usable/removable from raw
+// settings.
 type TwoFactor struct {
-	Enabled           bool       `json:"enabled"`
-	EnabledAt         *time.Time `json:"enabledAt,omitempty"`
-	RecoveryCodesLeft int64      `json:"recoveryCodesLeft"`
-	TOTP              bool       `json:"totp" doc:"The User has a TOTP; 两步验证 may be on by a Passkey alone without one"`
-	SMS               bool       `json:"sms" doc:"The User added their phone number as a second factor"`
-	Email             bool       `json:"email" doc:"The User added their email as a second factor"`
-	SMSChannel        bool       `json:"smsChannel" doc:"The SMS Channel is configured: an added phone number counts as a second factor, and is offered, only then"`
-	EmailChannel      bool       `json:"emailChannel" doc:"The email Channel is configured: an added email counts as a second factor, and is offered, only then"`
+	Enabled           bool           `json:"enabled"`
+	EnabledAt         *time.Time     `json:"enabledAt,omitempty"`
+	RecoveryCodesLeft int64          `json:"recoveryCodesLeft"`
+	Factors           TwoFactorFacts `json:"factors" doc:"Each second factor's server-evaluated facts"`
 }
 
-func twoFactorOf(u sqlc.AccountUserRow) TwoFactor {
-	t := TwoFactor{Enabled: u.TwoFactorSince.Valid, RecoveryCodesLeft: u.RecoveryCodesLeft, TOTP: u.HasTotp, SMS: u.SmsFactor, Email: u.EmailFactor,
-		SMSChannel: u.SmsChannel, EmailChannel: u.EmailChannel}
-	if t.Enabled {
+// TwoFactorFacts is the second factors a User can pass 两步验证 with.
+type TwoFactorFacts struct {
+	TOTP    FactorFacts `json:"totp" doc:"TOTP, a confirmed authenticator"`
+	Passkey FactorFacts `json:"passkey" doc:"Passkeys, any number of them"`
+	SMS     FactorFacts `json:"sms" doc:"The phone number added as a second factor"`
+	Email   FactorFacts `json:"email" doc:"The email added as a second factor"`
+}
+
+// FactorFacts is one second factor as the server evaluates it.
+type FactorFacts struct {
+	Added     bool   `json:"added" doc:"The User has added this factor"`
+	Usable    bool   `json:"usable" doc:"This factor can pass 两步验证 now: its Channel is configured (SMS, email) or the instance offers Passkey login (Passkey)"`
+	Removable bool   `json:"removable" doc:"Removing it is allowed now: added, and not the last usable factor of 两步验证 on, nor an admin's last 满足项"`
+	Blocked   string `json:"blocked,omitempty" doc:"Why removing it is refused (409), when it is added and not removable; empty otherwise"`
+}
+
+func twoFactorOf(u sqlc.AccountUserRow, f twofactor.Factors) TwoFactor {
+	t := TwoFactor{Enabled: f.On, RecoveryCodesLeft: u.RecoveryCodesLeft}
+	if t.Enabled && u.TwoFactorSince.Valid {
 		t.EnabledAt = &u.TwoFactorSince.Time
 	}
+	t.Factors = TwoFactorFacts{
+		TOTP:    factorFacts(f, twofactor.FactorTOTP),
+		Passkey: factorFacts(f, twofactor.FactorPasskey),
+		SMS:     factorFacts(f, twofactor.FactorSMS),
+		Email:   factorFacts(f, twofactor.FactorEmail),
+	}
 	return t
+}
+
+func factorFacts(f twofactor.Factors, g twofactor.Factor) FactorFacts {
+	out := FactorFacts{Added: f.Added(g), Usable: f.UsableFactor(g)}
+	if !out.Added {
+		return out
+	}
+	if err := f.RemovalBlocked(g); err != nil {
+		out.Blocked = err.Error()
+	} else if f.AdminKeeps(g) {
+		out.Blocked = errAdminLastPasskey
+	} else {
+		out.Removable = true
+	}
+	return out
 }
 
 type brandInput struct {
@@ -333,10 +375,14 @@ func (s *Service) me(ctx context.Context, _ *struct{}) (*meOutput, error) {
 	if err != nil {
 		return nil, err
 	}
+	f, err := s.twoFactor.SecondFactors(ctx, c.sub)
+	if err != nil {
+		return nil, err
+	}
 	out := &meOutput{}
 	b := &out.Body
 	b.Sub, b.CreatedAt, b.HasPassword, b.PasswordAllowed = c.sub, u.CreatedAt.Time, u.HasPassword, u.PasswordAllowed
-	b.RecentAuthUntil, b.TwoFactor, b.PasskeyLogin, b.Admin = c.authTime.Add(recent), twoFactorOf(u), u.PasskeyLogin, u.Admin
+	b.RecentAuthUntil, b.TwoFactor, b.PasskeyLogin, b.Admin = c.authTime.Add(recent), twoFactorOf(u, f), f.PasskeyLogin, f.Admin
 	p, err := s.profiles.Get(ctx, c.sub)
 	if err != nil {
 		return nil, err
@@ -588,9 +634,7 @@ func (s *Service) removeIdentifier(ctx context.Context, in *kindPath) (*struct{}
 		return nil, err
 	}
 	sub := callerOf(ctx).sub
-	return nil, twoFactorErr(s.ids.RemoveIdentifier(ctx, sub, in.Kind, func(q *sqlc.Queries) error {
-		return twofactor.FactorUnbound(ctx, q, sub, in.Kind, audit.User(sub))
-	}))
+	return nil, twoFactorErr(s.ids.RemoveIdentifier(ctx, sub, in.Kind, s.twoFactor.IdentifierRemovalHook(sub, in.Kind, audit.User(sub))))
 }
 
 type identifierInput struct {
@@ -787,10 +831,12 @@ func (s *Service) disableTwoFactor(ctx context.Context, _ *struct{}) (*struct{},
 	sub := callerOf(ctx).sub
 	// The switch would be pointless if admins could turn 两步验证 off; a
 	// Passkey left satisfies it just as well.
-	if f, err := s.q.SecondFactors(ctx, sqlc.SecondFactorsParams{Sub: sub}); err != nil {
+	f, err := s.twoFactor.SecondFactors(ctx, sub)
+	if err != nil {
 		return nil, err
-	} else if f.AdminsNeedTwoFactor && f.Admin && !twofactor.Satisfied(false, f.Passkeys > 0, f.PasskeyLogin) {
-		return nil, huma.Error409Conflict("管理员必须启用两步验证或 Passkey,你持有管理员角色,不能关闭")
+	}
+	if f.AdminKeepsTwoFactor() {
+		return nil, huma.Error409Conflict(errAdminKeepTwoFactor)
 	}
 	return nil, twoFactorErr(s.twoFactor.Disable(ctx, sub, "mfa.disabled", audit.User(sub)))
 }
@@ -961,11 +1007,18 @@ func (s *Service) removePasskey(ctx context.Context, in *providerPath) (*struct{
 	// Deleting the last Passkey would lock a Role-holding User out of the
 	// Management API while the switch is on and 两步验证 is off.
 	// The id must be theirs, so an unknown one is 404 (from Remove), not 409.
-	if f, err := s.q.SecondFactors(ctx, sqlc.SecondFactorsParams{Sub: c.sub, PasskeyID: in.ID}); err != nil {
+	f, err := s.twoFactor.SecondFactors(ctx, c.sub)
+	if err != nil {
 		return nil, err
-	} else if f.AdminsNeedTwoFactor && f.Admin && f.OwnsPasskey &&
-		twofactor.Satisfied(f.TwoFactor, true, f.PasskeyLogin) && !twofactor.Satisfied(f.TwoFactor, f.Passkeys > 1, f.PasskeyLogin) {
-		return nil, huma.Error409Conflict("管理员必须启用两步验证或 Passkey,你持有管理员角色,不能删除最后一把 Passkey")
+	}
+	if f.AdminKeeps(twofactor.FactorPasskey) {
+		owned, err := s.q.OwnsPasskey(ctx, sqlc.OwnsPasskeyParams{UserID: c.sub, PasskeyID: in.ID})
+		if err != nil {
+			return nil, err
+		}
+		if owned {
+			return nil, huma.Error409Conflict(errAdminLastPasskey)
+		}
 	}
 	return nil, passkeyErr(s.passkeys.Remove(ctx, c.sub, in.ID, audit.User(c.sub)))
 }

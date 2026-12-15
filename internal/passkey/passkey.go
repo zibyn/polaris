@@ -482,7 +482,7 @@ func (s *Store) Remove(ctx context.Context, sub, id string, by audit.Actor) erro
 	// meanwhile is refused here or there (twofactor), not both let through.
 	return db.Serializable(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		before, err := twofactor.SecondFactors(ctx, q, sub)
+		f, err := twofactor.SecondFactors(ctx, q, sub)
 		if err != nil {
 			return err
 		}
@@ -490,11 +490,9 @@ func (s *Store) Remove(ctx context.Context, sub, id string, by audit.Actor) erro
 		if err != nil || n == 0 {
 			return cmp.Or(err, error(ErrGone))
 		}
-		if !before.Last(twofactor.FactorPasskey) {
-			return nil
-		}
-		if after, err := twofactor.SecondFactors(ctx, q, sub); err != nil || !after.Passkey {
-			return cmp.Or(err, error(ErrLastPasskey))
+		// Factors counted the Passkeys before this delete; no re-read needed.
+		if f.RemovalBlocked(twofactor.FactorPasskey) != nil {
+			return ErrLastPasskey
 		}
 		return nil
 	})

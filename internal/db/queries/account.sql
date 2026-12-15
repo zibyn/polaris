@@ -8,6 +8,9 @@ FROM sessions s JOIN users u ON u.id = s.user_id
 WHERE s.id = @id AND s.user_id = @user_id AND s.ended_at IS NULL AND s.lapses_at > now();
 
 -- name: AccountUser :one
+-- The account center's own User row; the second-factor facts (including
+-- Passkey login, the admin Role and Channel settings) come only from
+-- twofactor.SecondFactors (SecondFactorsOf).
 SELECT u.created_at,
        COALESCE((SELECT json_agg(json_build_object('kind', i.kind, 'value', i.value) ORDER BY i.kind)
                  FROM identifiers i WHERE i.user_id = u.id), '[]')::jsonb AS identifiers,
@@ -16,34 +19,14 @@ SELECT u.created_at,
        (s.password_login = 'on')::boolean AS password_allowed,
        -- When 两步验证 was turned on; null while it is off.
        (SELECT t.enabled_at FROM two_factor t WHERE t.user_id = u.id) AS two_factor_since,
-       (SELECT count(*) FROM recovery_codes c WHERE c.user_id = u.id AND c.used_at IS NULL) AS recovery_codes_left,
-       -- A confirmed TOTP: optional once 两步验证 can be on by a Passkey alone.
-       EXISTS (SELECT 1 FROM totp_credentials c WHERE c.user_id = u.id AND c.confirmed_at IS NOT NULL) AS has_totp,
-       -- The phone number and email added as second factors (ADR 0038).
-       EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = u.id AND i.kind = 'phone' AND i.second_factor) AS sms_factor,
-       EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = u.id AND i.kind = 'email' AND i.second_factor) AS email_factor,
-       -- Their Channels are configured: only then do those factors count, and
-       -- get offered (twofactor.Factors).
-       EXISTS (SELECT 1 FROM channels ch WHERE ch.kind = 'phone') AS sms_channel,
-       EXISTS (SELECT 1 FROM channels ch WHERE ch.kind = 'email') AS email_channel,
-       -- Whether the instance offers Passkey login: the account center hides
-       -- its Passkey section and reauthentication way while it does not.
-       s.passkey_login,
-       -- Holds a Management API Role: the account center links to the console.
-       EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.api = 'urn:polaris:management-api') AS admin
+       (SELECT count(*) FROM recovery_codes c WHERE c.user_id = u.id AND c.used_at IS NULL) AS recovery_codes_left
 FROM users u, settings s
 WHERE u.id = $1;
 
--- name: SecondFactors :one
--- What 管理员必须启用两步验证或 Passkey weighs for sub turning off 两步验证
--- or deleting the Passkey passkey_id (account.mustKeep): the settings, whether
--- sub holds a Management API Role, and their second factors.
-SELECT s.admins_need_two_factor, s.passkey_login,
-       EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = @sub AND r.api = 'urn:polaris:management-api') AS admin,
-       EXISTS (SELECT 1 FROM two_factor t WHERE t.user_id = @sub) AS two_factor,
-       (SELECT count(*) FROM passkeys p WHERE p.user_id = @sub) AS passkeys,
-       EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = @sub AND p.id = @passkey_id::text) AS owns_passkey
-FROM settings s;
+-- name: OwnsPasskey :one
+-- Whether passkey_id is one of the User's Passkeys; the account center's
+-- last-Passkey administrator guard answers 404, not 409, for another's.
+SELECT EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = @user_id AND p.id = @passkey_id::text);
 
 -- name: Reauthenticate :exec
 -- The User proved themselves again in this Session; the lifespan cap

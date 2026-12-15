@@ -47,21 +47,7 @@ SELECT u.created_at,
        (s.password_login = 'on')::boolean AS password_allowed,
        -- When 两步验证 was turned on; null while it is off.
        (SELECT t.enabled_at FROM two_factor t WHERE t.user_id = u.id) AS two_factor_since,
-       (SELECT count(*) FROM recovery_codes c WHERE c.user_id = u.id AND c.used_at IS NULL) AS recovery_codes_left,
-       -- A confirmed TOTP: optional once 两步验证 can be on by a Passkey alone.
-       EXISTS (SELECT 1 FROM totp_credentials c WHERE c.user_id = u.id AND c.confirmed_at IS NOT NULL) AS has_totp,
-       -- The phone number and email added as second factors (ADR 0038).
-       EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = u.id AND i.kind = 'phone' AND i.second_factor) AS sms_factor,
-       EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = u.id AND i.kind = 'email' AND i.second_factor) AS email_factor,
-       -- Their Channels are configured: only then do those factors count, and
-       -- get offered (twofactor.Factors).
-       EXISTS (SELECT 1 FROM channels ch WHERE ch.kind = 'phone') AS sms_channel,
-       EXISTS (SELECT 1 FROM channels ch WHERE ch.kind = 'email') AS email_channel,
-       -- Whether the instance offers Passkey login: the account center hides
-       -- its Passkey section and reauthentication way while it does not.
-       s.passkey_login,
-       -- Holds a Management API Role: the account center links to the console.
-       EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.api = 'urn:polaris:management-api') AS admin
+       (SELECT count(*) FROM recovery_codes c WHERE c.user_id = u.id AND c.used_at IS NULL) AS recovery_codes_left
 FROM users u, settings s
 WHERE u.id = $1
 `
@@ -73,15 +59,11 @@ type AccountUserRow struct {
 	PasswordAllowed   bool
 	TwoFactorSince    pgtype.Timestamptz
 	RecoveryCodesLeft int64
-	HasTotp           bool
-	SmsFactor         bool
-	EmailFactor       bool
-	SmsChannel        bool
-	EmailChannel      bool
-	PasskeyLogin      bool
-	Admin             bool
 }
 
+// The account center's own User row; the second-factor facts (including
+// Passkey login, the admin Role and Channel settings) come only from
+// twofactor.SecondFactors (SecondFactorsOf).
 func (q *Queries) AccountUser(ctx context.Context, id string) (AccountUserRow, error) {
 	row := q.db.QueryRow(ctx, accountUser, id)
 	var i AccountUserRow
@@ -92,13 +74,6 @@ func (q *Queries) AccountUser(ctx context.Context, id string) (AccountUserRow, e
 		&i.PasswordAllowed,
 		&i.TwoFactorSince,
 		&i.RecoveryCodesLeft,
-		&i.HasTotp,
-		&i.SmsFactor,
-		&i.EmailFactor,
-		&i.SmsChannel,
-		&i.EmailChannel,
-		&i.PasskeyLogin,
-		&i.Admin,
 	)
 	return i, err
 }
@@ -208,44 +183,22 @@ func (q *Queries) RemovePassword(ctx context.Context, userID string) (int64, err
 	return result.RowsAffected(), nil
 }
 
-const secondFactors = `-- name: SecondFactors :one
-SELECT s.admins_need_two_factor, s.passkey_login,
-       EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = $1 AND r.api = 'urn:polaris:management-api') AS admin,
-       EXISTS (SELECT 1 FROM two_factor t WHERE t.user_id = $1) AS two_factor,
-       (SELECT count(*) FROM passkeys p WHERE p.user_id = $1) AS passkeys,
-       EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = $1 AND p.id = $2::text) AS owns_passkey
-FROM settings s
+const ownsPasskey = `-- name: OwnsPasskey :one
+SELECT EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = $1 AND p.id = $2::text)
 `
 
-type SecondFactorsParams struct {
-	Sub       string
+type OwnsPasskeyParams struct {
+	UserID    string
 	PasskeyID string
 }
 
-type SecondFactorsRow struct {
-	AdminsNeedTwoFactor bool
-	PasskeyLogin        bool
-	Admin               bool
-	TwoFactor           bool
-	Passkeys            int64
-	OwnsPasskey         bool
-}
-
-// What 管理员必须启用两步验证或 Passkey weighs for sub turning off 两步验证
-// or deleting the Passkey passkey_id (account.mustKeep): the settings, whether
-// sub holds a Management API Role, and their second factors.
-func (q *Queries) SecondFactors(ctx context.Context, arg SecondFactorsParams) (SecondFactorsRow, error) {
-	row := q.db.QueryRow(ctx, secondFactors, arg.Sub, arg.PasskeyID)
-	var i SecondFactorsRow
-	err := row.Scan(
-		&i.AdminsNeedTwoFactor,
-		&i.PasskeyLogin,
-		&i.Admin,
-		&i.TwoFactor,
-		&i.Passkeys,
-		&i.OwnsPasskey,
-	)
-	return i, err
+// Whether passkey_id is one of the User's Passkeys; the account center's
+// last-Passkey administrator guard answers 404, not 409, for another's.
+func (q *Queries) OwnsPasskey(ctx context.Context, arg OwnsPasskeyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, ownsPasskey, arg.UserID, arg.PasskeyID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const userAudit = `-- name: UserAudit :many

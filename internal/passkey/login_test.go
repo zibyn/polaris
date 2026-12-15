@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/dbtest"
@@ -216,5 +217,53 @@ func TestPasskeySignInSynced(t *testing.T) {
 	}
 	if !in.BackupEligible {
 		t.Fatal("a synced Passkey should be backup eligible")
+	}
+}
+
+// Removing Passkeys counts them: one of two goes; the last is refused while
+// it is 两步验证's only usable factor; an unknown id is gone (404), not the
+// last factor (409); with Passkey login off the last one goes too.
+func TestRemovePasskeyLastFactor(t *testing.T) {
+	store, a, pool, sub := start(t)
+	enroll(t, store, a, sub)
+	enroll(t, store, a, sub)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, "INSERT INTO two_factor (user_id) VALUES ($1)", sub); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.Query(ctx, "SELECT id FROM passkeys WHERE user_id = $1 ORDER BY name, id", sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if len(ids) != 2 {
+		t.Fatalf("%d Passkeys, want 2", len(ids))
+	}
+	if err := store.Remove(ctx, sub, ids[0], audit.User(sub)); err != nil {
+		t.Fatalf("remove one of two: %v", err)
+	}
+	if err := store.Remove(ctx, sub, "00000000-0000-0000-0000-000000000000", audit.User(sub)); !errors.Is(err, passkey.ErrGone) {
+		t.Errorf("unknown id: %v, want ErrGone", err)
+	}
+	if err := store.Remove(ctx, sub, ids[1], audit.User(sub)); !errors.Is(err, passkey.ErrLastPasskey) {
+		t.Errorf("remove the last: %v, want ErrLastPasskey", err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM passkeys WHERE user_id = $1", sub).Scan(&left); err != nil || left != 1 {
+		t.Errorf("%d Passkeys left (%v), want 1 after the refused removal", left, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE settings SET passkey_login = false"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Remove(ctx, sub, ids[1], audit.User(sub)); err != nil {
+		t.Errorf("remove the last with Passkey login off: %v", err)
 	}
 }
