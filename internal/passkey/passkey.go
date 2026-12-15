@@ -29,7 +29,6 @@ import (
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
-	"github.com/zibyn/polaris/internal/oidc/goidc"
 	"github.com/zibyn/polaris/internal/twofactor"
 )
 
@@ -58,19 +57,11 @@ const (
 	ErrLastPasskey identity.Invalid = "这是你唯一的两步验证方式,请先添加其他方式或关闭两步验证"
 )
 
-// amrMFA marks an authentication that passed 两步验证 (RFC 8176).
-const amrMFA = "mfa"
-
 // AMR is the amr claim a Passkey authentication carries: hwk, or swk when the
-// credential is synced through a password manager. The Passkey verified the
-// User itself, so mfa joins it and no TOTP is asked for (RFC 8176). Signing
-// in and reauthenticating both carry this.
+// credential is synced through a password manager, then mfa. It delegates to
+// twofactor.AMRPasskey, the one place amr is composed (RFC 8176).
 func AMR(synced bool) []string {
-	key := string(goidc.AMRHardwareSecuredKey)
-	if synced { // synced through a password manager: software
-		key = string(goidc.AMRSoftwareSecuredKey)
-	}
-	return []string{key, amrMFA}
+	return twofactor.AMRPasskey(nil, synced)
 }
 
 // ErrGone is a Passkey of the User's that is not; the Account API answers
@@ -452,11 +443,9 @@ func (s *Store) assert(ctx context.Context, challenge string, response []byte, o
 }
 
 // SignIn is what a passing assertion says: who signed in, and with what kind
-// of Passkey.
-type SignIn struct {
-	Sub            string
-	BackupEligible bool
-}
+// of Passkey. It is twofactor.PasskeySignIn, so *Store satisfies
+// twofactor.PasskeyStore, the shared second-factor step's Passkey dependency.
+type SignIn = twofactor.PasskeySignIn
 
 // loginuser is a User as a login ceremony sees one: one credential of
 // theirs, the one the assertion names.

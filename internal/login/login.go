@@ -72,12 +72,6 @@ const (
 	storeCodeSent = "code_sent"
 )
 
-// totpTries is how many wrong TOTP codes or 恢复码 end a login.
-const totpTries = 5
-
-// amrMFA marks a login that passed 两步验证 (RFC 8176).
-const amrMFA = "mfa"
-
 // amrFed marks a login through a Provider (docs/spec/protocol.md).
 const amrFed = "fed"
 
@@ -86,14 +80,16 @@ type Service struct {
 	q         *sqlc.Queries
 	ids       *identity.Store
 	twoFactor *twofactor.Store
-	codes     *otp.Service
-	pow       *pow.PoW
-	op        *oidcop.Provider
-	store     *oidcstore.Store
-	providers *provider.Store
-	passkeys  *passkey.Store
-	profiles  *profile.Store
-	origin    *http.CrossOriginProtection
+	// secondFactor is the shared 第二步验证 step (twofactor.Step).
+	secondFactor *twofactor.Step
+	codes        *otp.Service
+	pow          *pow.PoW
+	op           *oidcop.Provider
+	store        *oidcstore.Store
+	providers    *provider.Store
+	passkeys     *passkey.Store
+	profiles     *profile.Store
+	origin       *http.CrossOriginProtection
 }
 
 // New builds the provider and points the redirect URIs of the console and
@@ -128,6 +124,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, keyring *crypt.Keyring, issuer
 		profiles:  profile.New(pool, issuer),
 		origin:    http.NewCrossOriginProtection(),
 	}
+	s.secondFactor = twofactor.NewStep(s.twoFactor, s.ids, s.codes, s.passkeys)
 	store := oidcstore.New(pool, keyring)
 	s.store = store
 	store.Scopes = strings.Join([]string{goidc.ScopeOpenID.ID, goidc.ScopeOfflineAccess.ID, goidc.ScopePhone.ID, goidc.ScopeEmail.ID,
@@ -468,7 +465,7 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 			break
 		}
 		f := twofactor.Factor(r.PostFormValue("factor"))
-		if err := s.sendSecondFactorCode(ctx, pending, pl.AMR, f, identity.ClientIP(r)); err != nil {
+		if err := s.secondFactor.SendCode(ctx, pending, pl.AMR, f, identity.ClientIP(r), errNotOffered); err != nil {
 			return fail(err)
 		}
 		return s.render(w, r, as, c, loginPage{CodeFactor: string(f)})
@@ -479,20 +476,21 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 		}
 		recoveryCode := r.PostFormValue("recovery_code")
 		form.Recovery = recoveryCode != ""
-		method, amrValue := twofactor.CheckMethod(recoveryCode), string(goidc.AMROneTimePassword)
-		check := func() error { return s.twoFactor.Check(ctx, pending, r.PostFormValue("totp"), recoveryCode) }
+		attempt := identity.AttemptFrom(r, c.ID)
+		var amr []string
+		var err error
 		if op == "code-2fa" {
 			f := twofactor.Factor(r.PostFormValue("factor"))
-			form.CodeFactor, method, amrValue = string(f), "code", f.AMR()
-			check = func() error { return s.checkSecondFactorCode(ctx, pending, pl.AMR, f, r.PostFormValue("code")) }
+			form.CodeFactor = string(f)
+			amr, err = s.secondFactor.VerifyCode(ctx, attempt, pending, pl.AMR, f, r.PostFormValue("code"), errNotOffered)
+		} else {
+			amr, err = s.secondFactor.VerifyTOTP(ctx, attempt, pending, pl.AMR, r.PostFormValue("totp"), recoveryCode)
 		}
-		amr := pl.AMR
-		err := s.ids.SecondFactor(ctx, identity.AttemptFrom(r, c.ID), pending, method, check)
 		switch {
 		case err == nil:
-			amr = withMFA(amr, amrValue)
 		case errors.Is(err, twofactor.ErrOff): // turned off meanwhile: nothing to enter
-		case wrongSecondFactor(err):
+			amr = pl.AMR
+		case twofactor.Wrong(err):
 			if pl.missed() {
 				as.Store = nil
 				return s.render(w, r, as, c, loginPage{Error: errTOTPTries.Error()})
@@ -593,7 +591,7 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 		if err != nil {
 			return fail(err)
 		}
-		return s.login(w, r, as, c, sub, []string{twofactor.CodeFactor(kind).AMR()}, identity.CodeMethod(kind), terms.TermsVersion)
+		return s.login(w, r, as, c, sub, twofactor.AMRFirstCode(kind), identity.CodeMethod(kind), terms.TermsVersion)
 
 	case "password":
 		if pending != "" {
@@ -615,18 +613,18 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 		if err != nil {
 			return fail(err)
 		}
-		return s.login(w, r, as, c, sub, []string{string(goidc.AMRPassword)}, identity.MethodPassword, terms.TermsVersion)
+		return s.login(w, r, as, c, sub, twofactor.AMRFirstPassword(), identity.MethodPassword, terms.TermsVersion)
 
 	case "passkey":
 		challenge, _ := as.Store[storePasskeyChallenge].(string)
 		if awaitingTwoFactor {
 			// 两步验证 with a Passkey of the User's own: no try of the login's
 			// nor of 2fa:<sub> spent on a failure (ADR 0037).
-			in, err := s.passkeys.SecondFactor(ctx, pending, challenge, []byte(r.PostFormValue("passkey")))
+			amr, err := s.secondFactor.VerifyPasskey(ctx, pending, pl.AMR, challenge, []byte(r.PostFormValue("passkey")))
 			if err != nil {
 				return fail(err)
 			}
-			return s.complete(w, r, as, c, "", pending, pl.authTime(), withPasskey(pl.AMR, in.BackupEligible), pl.Method)
+			return s.complete(w, r, as, c, "", pending, pl.authTime(), amr, pl.Method)
 		}
 		if pending != "" {
 			break
@@ -639,7 +637,7 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 		// already, so the amr claim says mfa and TOTP never comes up. The
 		// form is the page's own script that posts it — no box was ticked, so
 		// no version: the consent step comes after, as for a Provider.
-		return s.login(w, r, as, c, in.Sub, passkey.AMR(in.BackupEligible), identity.MethodPasskey, "")
+		return s.login(w, r, as, c, in.Sub, twofactor.AMRPasskey(nil, in.BackupEligible), identity.MethodPasskey, "")
 
 	case "provider":
 		if pending != "" {
@@ -692,32 +690,10 @@ var (
 // needsTwoFactor reports whether sub, signed in with amr, must still enter a
 // TOTP code or a 恢复码: 两步验证 is on and not yet passed.
 func (s *Service) needsTwoFactor(ctx context.Context, sub string, amr []string) (bool, error) {
-	if slices.Contains(amr, amrMFA) {
+	if slices.Contains(amr, twofactor.AMRMFA) {
 		return false, nil
 	}
 	return s.twoFactor.On(ctx, sub)
-}
-
-// wrongSecondFactor reports whether err is a wrong TOTP code, 恢复码 or code
-// sent for 两步验证: one of the tries a pending login has.
-func wrongSecondFactor(err error) bool {
-	return errors.Is(err, twofactor.ErrCode) || errors.Is(err, twofactor.ErrRecoveryCode) || errors.Is(err, identity.ErrWrongCode)
-}
-
-// withMFA is amr after a code typed for 两步验证 proved it as second (otp for
-// a TOTP code, a 恢复码 or an email code, sms for an SMS code): the first
-// factor, second unless the first said so already, mfa.
-func withMFA(amr []string, second string) []string {
-	if !slices.Contains(amr, second) {
-		amr = append(amr, second)
-	}
-	return append(amr, amrMFA)
-}
-
-// withPasskey is amr after a Passkey passed 两步验证: the first factor, the
-// key (hwk or swk), mfa; no otp, nothing was typed.
-func withPasskey(amr []string, synced bool) []string {
-	return append(slices.Clone(amr), passkey.AMR(synced)...)
 }
 
 // login goes on with a User who just passed the first factor, the login
@@ -1019,7 +995,7 @@ type loginPage struct {
 	// Excluded: no verification factor is offered in this login (none usable,
 	// or all were left out: the first factor's own channel), so only a
 	// 恢复码 goes on.
-	Codes      []codeFactor
+	Codes      []twofactor.CodeTarget
 	CodeFactor string
 	Excluded   bool
 	// SetPassword: a 待激活 User must replace the admin's initial password
@@ -1143,17 +1119,12 @@ func (s *Service) render(w http.ResponseWriter, r *http.Request, as *goidc.Authn
 	// The 两步验证 step carries options naming the User's own Passkeys, if
 	// they have any and Passkey login is on (ADR 0037).
 	if pl := pendingOf(as); p.TwoFactor && pl != nil {
-		f, err := s.twoFactor.SecondFactors(ctx, pl.Sub)
+		offered, err := s.secondFactor.Offered(ctx, pl.Sub, pl.AMR)
 		if err != nil {
 			return goidc.StatusFailure, err
 		}
-		offered := f.SecondStep(pl.AMR)
-		p.HasTOTP = slices.Contains(offered, twofactor.FactorTOTP)
-		p.Excluded = f.Excluded(pl.AMR)
-		if p.Codes, err = s.codeFactors(ctx, pl.Sub, offered); err != nil {
-			return goidc.StatusFailure, err
-		}
-		options, challenge, err := s.passkeys.SecondFactorOptions(ctx, pl.Sub)
+		p.HasTOTP, p.Excluded, p.Codes = offered.HasTOTP, offered.Excluded, offered.Codes
+		options, challenge, err := s.secondFactor.BeginPasskey(ctx, pl.Sub)
 		switch {
 		case err == nil:
 			as.Store[storePasskeyChallenge] = challenge

@@ -11,6 +11,7 @@ import (
 
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/provider"
+	"github.com/zibyn/polaris/internal/twofactor"
 
 	_ "github.com/zibyn/polaris/internal/provider/apple"
 	_ "github.com/zibyn/polaris/internal/provider/dingtalk"
@@ -95,11 +96,11 @@ func goldenCases() map[string]goldenCase {
 		"login-recovery":  {"login", with(func(p *loginPage) { p.TwoFactor, p.HasTOTP, p.Recovery = true, true, true })},
 		"login-codes": {"login", with(func(p *loginPage) {
 			p.TwoFactor = true
-			p.Codes = []codeFactor{{Factor: "sms", To: "138****8000"}}
+			p.Codes = []twofactor.CodeTarget{{Factor: "sms", To: "138****8000"}}
 		})},
 		"login-recovery-codes": {"login", with(func(p *loginPage) {
 			p.TwoFactor, p.Recovery = true, true
-			p.Codes = []codeFactor{{Factor: "sms", To: "138****8000"}}
+			p.Codes = []twofactor.CodeTarget{{Factor: "sms", To: "138****8000"}}
 		})},
 		"login-passkey-only": {"login", with(func(p *loginPage) { p.TwoFactor = true })},
 		"login-excluded": {"login", with(func(p *loginPage) {

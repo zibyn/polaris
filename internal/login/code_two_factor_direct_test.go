@@ -2,6 +2,7 @@ package login_test
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -119,6 +120,57 @@ func TestDirectSecondStepLeavesOutTheFirstChannel(t *testing.T) {
 	}
 	if r := e.appPassword(); r.Next != "totp" || r.Describe != totp {
 		t.Errorf("password login, a TOTP alone: %+v", r)
+	}
+}
+
+// An email code finishes 两步验证 as otp + mfa; ten wrong codes lock
+// 2fa:<sub>, and a right code is refused with the lock's error, auth_session
+// kept.
+func TestDirectSecondStepEmailCodeLockout(t *testing.T) {
+	e := start(t)
+	e.ownerCodeFactors("email")
+	r := e.appPassword()
+	if r.Next != "email" || r.AuthSession == "" {
+		t.Fatalf("want next email: %+v", r)
+	}
+	as := r.AuthSession
+	if r = e.appSendSecondStep(as, "email"); r.Next != "code" {
+		t.Fatalf("send: %+v", r)
+	}
+	done := e.challenge(url.Values{"auth_session": {as}, "code": {e.inbox.take(ownerEmail)}})
+	if done.Status != 200 {
+		t.Fatalf("email code: %+v", done)
+	}
+	if got := amrOf(e.claims(e.exchange(clientID, "", done.Code).IDToken)); !slices.Equal(got, []string{"pwd", "otp", "mfa"}) {
+		t.Errorf("amr %v", got)
+	}
+
+	for wrong, ip := 0, 1; wrong < 10; ip++ {
+		e.ip = fmt.Sprintf("198.51.100.%d", ip)
+		r := e.appPassword()
+		if r.Next != "email" {
+			t.Fatalf("want next email: %+v", r)
+		}
+		as := r.AuthSession
+		e.appSendSecondStep(as, "email")
+		for n := 0; n < 4 && wrong < 10; n++ {
+			if r := e.challenge(url.Values{"auth_session": {as}, "code": {"000000"}}); r.Status != 400 || r.Error != "invalid_request" || r.AuthSession != as {
+				t.Fatalf("wrong code %d: %+v", wrong+1, r)
+			}
+			wrong++
+		}
+	}
+	e.ip = "198.51.100.99"
+	r = e.appPassword()
+	as = r.AuthSession
+	e.appSendSecondStep(as, "email")
+	code := e.inbox.take(ownerEmail)
+	r = e.challenge(url.Values{"auth_session": {as}, "code": {code}})
+	if r.Status != 400 || r.Error != "invalid_request" || r.Describe != identity.ErrTwoFactorLocked.Error() || r.AuthSession != as {
+		t.Errorf("right code while locked: %+v", r)
+	}
+	if n := e.audits("login.two_factor_locked"); n != 1 {
+		t.Errorf("audited %d lockouts", n)
 	}
 }
 

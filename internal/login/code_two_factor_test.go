@@ -3,6 +3,7 @@ package login_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"html"
 	"net/url"
 	"slices"
@@ -247,6 +248,40 @@ func TestHostedSecondStepCodeLimits(t *testing.T) {
 	resp, page := e.post(page, url.Values{"op": {"code-2fa"}, "factor": {"sms"}, "code": {code}})
 	if resp.StatusCode != 200 || !strings.Contains(html.UnescapeString(page), identity.ErrTwoFactorLocked.Error()) {
 		t.Errorf("a right code while locked: %d %s", resp.StatusCode, page)
+	}
+}
+
+// An email code passes 两步验证 as otp + mfa, and wrong ones count toward
+// 2fa:<sub>: ten in a row lock it, and a right code is refused too.
+func TestHostedSecondStepEmailCodeLockout(t *testing.T) {
+	e := start(t)
+	e.ownerCodeFactors("email")
+	page := e.passwordToSecondStep()
+	page = e.sendSecondStep(page, "email")
+	code := e.inbox.take(ownerEmail)
+	resp, _ := e.post(page, url.Values{"op": {"code-2fa"}, "factor": {"email"}, "code": {code}})
+	if got := amrOf(e.idToken(e.code(resp))); !slices.Equal(got, []string{"pwd", "otp", "mfa"}) {
+		t.Errorf("amr %v", got)
+	}
+
+	var p string
+	for i := 0; i < 10; i++ {
+		if i%4 == 0 {
+			e.ip = fmt.Sprintf("198.51.100.%d", i/4+1)
+			p = e.passwordToSecondStep()
+		}
+		_, p = e.post(p, url.Values{"op": {"code-2fa"}, "factor": {"email"}, "code": {"000000"}})
+	}
+	e.ip = "198.51.100.99"
+	p = e.passwordToSecondStep()
+	p = e.sendSecondStep(p, "email")
+	code = e.inbox.take(ownerEmail)
+	resp, p = e.post(p, url.Values{"op": {"code-2fa"}, "factor": {"email"}, "code": {code}})
+	if resp.StatusCode != 200 || !strings.Contains(html.UnescapeString(p), identity.ErrTwoFactorLocked.Error()) || e.hasSessionCookie() {
+		t.Errorf("right code while locked: %d %s", resp.StatusCode, p)
+	}
+	if n := e.audits("login.two_factor_locked"); n != 1 {
+		t.Errorf("audited %d lockouts", n)
 	}
 }
 

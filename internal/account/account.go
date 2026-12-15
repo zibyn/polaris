@@ -52,9 +52,11 @@ type Service struct {
 	ids       *identity.Store
 	codes     *otp.Service
 	twoFactor *twofactor.Store
-	providers *provider.Store
-	passkeys  *passkey.Store
-	profiles  *profile.Store
+	// secondFactor is the shared 第二步验证 step (twofactor.Step).
+	secondFactor *twofactor.Step
+	providers    *provider.Store
+	passkeys     *passkey.Store
+	profiles     *profile.Store
 }
 
 func New(pool *pgxpool.Pool, keyring *crypt.Keyring, issuer string) (*Service, error) {
@@ -62,12 +64,14 @@ func New(pool *pgxpool.Pool, keyring *crypt.Keyring, issuer string) (*Service, e
 	if err != nil {
 		return nil, err
 	}
-	return &Service{
+	s := &Service{
 		issuer: issuer, pool: pool, q: sqlc.New(pool), keys: oidcstore.NewKeys(pool, keyring),
 		ids: identity.New(pool, keyring), codes: otp.New(pool, channel.NewStore(pool, keyring)),
 		twoFactor: twofactor.New(pool, keyring), providers: provider.NewStore(pool, keyring),
 		passkeys: passkeys, profiles: profile.New(pool, issuer),
-	}, nil
+	}
+	s.secondFactor = twofactor.NewStep(s.twoFactor, s.ids, s.codes, s.passkeys)
+	return s, nil
 }
 
 type callerKey struct{}
@@ -446,25 +450,18 @@ type kindBody struct {
 // added as a factor, to a User with 两步验证 on.
 const errTwoFactorOnly identity.Invalid = "已开启两步验证,请使用两步验证的方式验证身份"
 
-// factorCodeTo is where a code by kind goes for 两步验证: the phone number
-// or email, added as a factor, while its Channel is configured (ADR 0038).
-func (s *Service) factorCodeTo(ctx context.Context, kind string) (string, error) {
-	return s.twoFactor.OfferedCodeTo(ctx, callerOf(ctx).sub, nil, twofactor.CodeFactor(kind), errTwoFactorOnly)
-}
-
 func (s *Service) sendReauthCode(ctx context.Context, in *kindBody) (*struct{}, error) {
-	on, err := s.twoFactor.On(ctx, callerOf(ctx).sub)
+	c := callerOf(ctx)
+	on, err := s.twoFactor.On(ctx, c.sub)
 	if err != nil {
 		return nil, err
 	}
-	var value string
 	if on {
-		value, err = s.factorCodeTo(ctx, in.Body.Kind)
+		err = s.secondFactor.SendCode(ctx, c.sub, nil, twofactor.CodeFactor(in.Body.Kind), c.from.IP, errTwoFactorOnly)
+	} else if value, idErr := s.identifier(ctx, in.Body.Kind); idErr != nil {
+		err = idErr
 	} else {
-		value, err = s.identifier(ctx, in.Body.Kind)
-	}
-	if err == nil {
-		err = s.codes.Send(ctx, in.Body.Kind, value, callerOf(ctx).from.IP)
+		err = s.codes.Send(ctx, in.Body.Kind, value, c.from.IP)
 	}
 	return nil, fail(err)
 }
@@ -492,7 +489,7 @@ type passkeyOptionsOutput struct {
 // only the User's own Passkeys.
 func (s *Service) beginPasskeyReauth(ctx context.Context, _ *struct{}) (*passkeyOptionsOutput, error) {
 	c := callerOf(ctx)
-	js, err := s.passkeys.ReauthOptions(ctx, c.sub, c.session)
+	js, err := s.secondFactor.BeginReauthPasskey(ctx, c.sub, c.session)
 	if err != nil {
 		return nil, fail(err)
 	}
@@ -529,7 +526,7 @@ func (s *Service) reauth(ctx context.Context, in *reauthInput) (*struct{}, error
 		if err != nil {
 			return nil, fail(err)
 		}
-		return nil, s.reauthenticated(ctx, c, []string{"pwd"})
+		return nil, s.reauthenticated(ctx, c, twofactor.AMRFirstPassword())
 	}
 	value, err := s.identifier(ctx, in.Body.Kind)
 	if err == nil {
@@ -538,7 +535,7 @@ func (s *Service) reauth(ctx context.Context, in *reauthInput) (*struct{}, error
 	if err != nil {
 		return nil, fail(err)
 	}
-	return nil, s.reauthenticated(ctx, c, []string{twofactor.CodeFactor(in.Body.Kind).AMR()})
+	return nil, s.reauthenticated(ctx, c, twofactor.AMRFirstCode(in.Body.Kind))
 }
 
 // reauthenticated records a fresh authentication of c's Session, proved as
@@ -555,36 +552,31 @@ func (s *Service) reauthenticated(ctx context.Context, c caller, amr []string) e
 // code, and toward 2fa:<sub> as at login.
 func (s *Service) reauthTwoFactor(ctx context.Context, in *reauthInput) error {
 	c := callerOf(ctx)
-	if in.Body.Kind != "" {
-		to, err := s.factorCodeTo(ctx, in.Body.Kind)
-		if err != nil {
-			return err
-		}
-		if err := s.ids.SecondFactor(ctx, c.from, c.sub, "code", func() error { return s.codes.Check(ctx, to, in.Body.Code) }); err != nil {
-			return err
-		}
-		return s.reauthenticated(ctx, c, []string{twofactor.CodeFactor(in.Body.Kind).AMR(), "mfa"})
-	}
-	if in.Body.TOTP == "" && in.Body.RecoveryCode == "" {
+	var amr []string
+	var err error
+	switch {
+	case in.Body.Kind != "":
+		amr, err = s.secondFactor.VerifyCode(ctx, c.from, c.sub, nil, twofactor.CodeFactor(in.Body.Kind), in.Body.Code, errTwoFactorOnly)
+	case in.Body.TOTP == "" && in.Body.RecoveryCode == "":
 		return errTwoFactorOnly
+	default:
+		amr, err = s.secondFactor.VerifyTOTP(ctx, c.from, c.sub, nil, in.Body.TOTP, in.Body.RecoveryCode)
 	}
-	if err := s.ids.SecondFactor(ctx, c.from, c.sub, twofactor.CheckMethod(in.Body.RecoveryCode), func() error {
-		return s.twoFactor.Check(ctx, c.sub, in.Body.TOTP, in.Body.RecoveryCode)
-	}); err != nil {
+	if err != nil {
 		return err
 	}
-	return s.reauthenticated(ctx, c, []string{"otp", "mfa"})
+	return s.reauthenticated(ctx, c, amr)
 }
 
 // reauthPasskey reauthenticates with one of the User's Passkeys, writing the
 // amr a Passkey sign-in writes.
 func (s *Service) reauthPasskey(ctx context.Context, response string) error {
 	c := callerOf(ctx)
-	in, err := s.passkeys.Reauth(ctx, c.sub, c.session, []byte(response))
+	amr, err := s.secondFactor.VerifyReauthPasskey(ctx, c.sub, c.session, []byte(response))
 	if err != nil {
 		return err
 	}
-	return s.reauthenticated(ctx, c, passkey.AMR(in.BackupEligible))
+	return s.reauthenticated(ctx, c, amr)
 }
 
 type kindPath struct {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	goidc "github.com/zibyn/polaris/internal/oidc/goidc"
+	"github.com/zibyn/polaris/internal/twofactor"
 )
 
 // step is what still stands between a User past the first factor and a
@@ -84,11 +85,10 @@ func newPending(sub string, authTime time.Time, amr []string, method string, wha
 
 func (p *pendingLogin) authTime() time.Time { return time.Unix(p.AuthTime, 0) }
 
-// missed counts a wrong TOTP code or 恢复码, and reports whether that was
-// the last of the totpTries the login has.
+// missed counts a wrong second-step code, and reports whether that was the
+// last of twofactor.SecondStepTries the login has.
 func (p *pendingLogin) missed() bool {
-	p.Failures++
-	return p.Failures >= totpTries
+	return twofactor.CountWrong(&p.Failures)
 }
 
 // pendingOf is the hosted page's pending login, or nil. The store comes back

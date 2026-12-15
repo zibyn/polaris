@@ -2,6 +2,7 @@ package account_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -138,5 +139,44 @@ func TestReauthenticationWithPasskeyTwoFactor(t *testing.T) {
 	a.SignCount = 1
 	if code := e.reauthPasskey(tok, a.Assert(options)); code != 204 {
 		t.Errorf("reauth by Passkey: %d", code)
+	}
+	var amr []string
+	if err := e.pool.QueryRow(context.Background(), "SELECT amr FROM sessions").Scan(&amr); err != nil ||
+		!slices.Equal(amr, []string{"hwk", "mfa"}) {
+		t.Errorf("amr %v: %v", amr, err)
+	}
+}
+
+// A synced Passkey reauthenticates with swk + mfa, even while the TOTP is
+// locked (a Passkey is not guessed, so it is not part of that lock).
+func TestReauthenticationWithSyncedPasskeyWhileLocked(t *testing.T) {
+	e := start(t)
+	e.user("ALICE", "phone:+8613800138000")
+	tok := e.signIn("ALICE", 0)
+	a := passkeytest.New(t)
+	a.Origin, a.UserHandle, a.BE = e.issuer, []byte("ALICE"), true
+	if code, _ := e.enroll(tok, a); code != 200 {
+		t.Fatalf("enroll: %d", code)
+	}
+	if c := e.call("POST", tok, "/v1/account/2fa", nil, nil); c != 200 {
+		t.Fatalf("turn on: %d", c)
+	}
+	if _, err := e.pool.Exec(context.Background(),
+		"UPDATE sessions SET auth_time = now() - interval '1 hour'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(context.Background(),
+		"INSERT INTO lockouts (key, until) VALUES ('2fa:ALICE', now() + interval '15 minutes')"); err != nil {
+		t.Fatal(err)
+	}
+	options := e.passkeyReauthOptions(tok, 200)
+	a.SignCount = 1
+	if code := e.reauthPasskey(tok, a.Assert(options)); code != 204 {
+		t.Fatalf("reauth by synced Passkey while locked: %d", code)
+	}
+	var amr []string
+	if err := e.pool.QueryRow(context.Background(), "SELECT amr FROM sessions").Scan(&amr); err != nil ||
+		!slices.Equal(amr, []string{"swk", "mfa"}) {
+		t.Errorf("amr %v: %v", amr, err)
 	}
 }

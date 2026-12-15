@@ -734,3 +734,34 @@ func TestDirectPasskeyOnlyTwoFactor(t *testing.T) {
 		t.Fatalf("id token: %v", claims)
 	}
 }
+
+// A Passkey passes 两步验证 even while the TOTP is locked, over the direct
+// auth API too, and its amr names the key and mfa.
+func TestDirectPasskeySecondStepWhileLocked(t *testing.T) {
+	e := start(t)
+	a := passkeytest.New(t)
+	const phone = "+8613800138000"
+	sub := passkeyUser(t, e, a)
+	e.twoFactor(sub)
+	if _, err := e.pool.Exec(context.Background(), "INSERT INTO lockouts (key, until) VALUES ($1, now() + interval '15 minutes')", identity.TwoFactorLockKey(sub)); err != nil {
+		t.Fatal(err)
+	}
+
+	r := directSecondStep(t, e, phone)
+	if r.Next != "two_factor" || !slices.Equal(r.Methods, []string{"totp", "passkey"}) {
+		t.Fatalf("want next two_factor: %+v", r)
+	}
+	as := r.AuthSession
+	begun := e.challenge(url.Values{"auth_session": {as}, "passkey": {"begin"}})
+	if begun.Status != 200 || begun.AuthSession != as || begun.Options == nil {
+		t.Fatalf("begin: %+v", begun)
+	}
+	a.SignCount = 1
+	done := e.challenge(url.Values{"auth_session": {as}, "passkey": {string(a.Assert(begun.Options))}})
+	if done.Status != 200 {
+		t.Fatalf("passkey while locked: %+v", done)
+	}
+	if amr, _ := e.claims(e.exchange(clientID, "", done.Code).IDToken)["amr"].([]any); !slices.Equal(amr, []any{"sms", "hwk", "mfa"}) {
+		t.Errorf("amr: %v", amr)
+	}
+}

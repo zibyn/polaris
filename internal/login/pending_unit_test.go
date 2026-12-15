@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zibyn/polaris/internal/oidc/goidc"
+	"github.com/zibyn/polaris/internal/twofactor"
 )
 
 // The hosted page's pending login survives the AuthnSession store's trip
@@ -30,13 +31,13 @@ func TestPendingOfRoundTrip(t *testing.T) {
 		!got.authTime().Equal(time.Unix(100, 0)) || !slices.Equal(got.AMR, []string{"pwd"}) || got.Method != "password" {
 		t.Fatalf("pendingOf = %+v", got)
 	}
-	for range totpTries - 2 {
+	for range twofactor.SecondStepTries - 2 {
 		if got.missed() {
-			t.Fatal("ended before totpTries")
+			t.Fatal("ended before twofactor.SecondStepTries")
 		}
 	}
 	if !got.missed() {
-		t.Fatal("totpTries misses did not end the login")
+		t.Fatal("twofactor.SecondStepTries misses did not end the login")
 	}
 	if pendingOf(&goidc.AuthnSession{Store: map[string]any{"other": 1}}) != nil {
 		t.Fatal("pending without one")

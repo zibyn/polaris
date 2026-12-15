@@ -18,7 +18,6 @@ import (
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/oidc/goidc"
 	"github.com/zibyn/polaris/internal/oidcstore"
-	"github.com/zibyn/polaris/internal/passkey"
 	"github.com/zibyn/polaris/internal/provider"
 	"github.com/zibyn/polaris/internal/twofactor"
 )
@@ -256,13 +255,13 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 			// number would build the session on it.
 			return next(nextPassword, "set your own password: send password")
 		case stepTwoFactor:
-			f, err := s.twoFactor.SecondFactors(ctx, sub)
+			offered, err := s.secondFactor.Offered(ctx, sub, amr)
 			if err != nil {
 				return answer{}, err
 			}
 			// Nothing offered (every factor is the first's channel) leaves
 			// the 恢复码, which totp takes.
-			switch u := f.SecondStep(amr); {
+			switch u := offered.Factors; {
 			case len(u) > 1:
 				methods := make([]string, len(u))
 				for i, x := range u {
@@ -279,7 +278,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 				return next(nextSMS, "两步验证 is on: send two_factor=sms for a code")
 			case slices.Equal(u, []twofactor.Factor{twofactor.FactorEmail}):
 				return next(nextEmail, "两步验证 is on: send two_factor=email for a code")
-			case f.Excluded(amr):
+			case offered.Excluded:
 				return next(nextTOTP, "两步验证 is on: only a recovery_code completes this sign-in; or sign in another way")
 			}
 			return next(nextTOTP, "两步验证 is on: send totp or recovery_code")
@@ -371,7 +370,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 		// auth_session, and counts against nothing (ADR 0037).
 		switch key := r.PostFormValue("passkey"); {
 		case key == "begin":
-			options, challenge, err := s.passkeys.SecondFactorOptions(ctx, p.Sub)
+			options, challenge, err := s.secondFactor.BeginPasskey(ctx, p.Sub)
 			if err != nil {
 				return mistake(err)
 			}
@@ -386,7 +385,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 				return mistake(identity.Invalid("no Passkey was begun in this auth_session"))
 			}
 			st.PasskeyChallenge = ""
-			in, err := s.passkeys.SecondFactor(ctx, p.Sub, challenge, []byte(key))
+			amr, err := s.secondFactor.VerifyPasskey(ctx, p.Sub, p.AMR, challenge, []byte(key))
 			if err != nil {
 				var bad identity.Invalid
 				if errors.As(err, &bad) {
@@ -396,36 +395,36 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 				}
 				return mistake(err)
 			}
-			return signedIn(p.Sub, p.authTime(), withPasskey(p.AMR, in.BackupEligible), p.Method)
+			return signedIn(p.Sub, p.authTime(), amr, p.Method)
 		}
 		// A code by SMS or email goes only when asked (ADR 0038).
 		if f := twofactor.Factor(r.PostFormValue("two_factor")); f != "" {
-			if err := s.sendSecondFactorCode(ctx, p.Sub, p.AMR, f, identity.ClientIP(r)); err != nil {
+			if err := s.secondFactor.SendCode(ctx, p.Sub, p.AMR, f, identity.ClientIP(r), errNotOffered); err != nil {
 				return mistake(err)
 			}
 			st.SecondFactor = f
 			return next(nextCode, "code sent: enter it")
 		}
 		totp, recoveryCode, code := r.PostFormValue("totp"), r.PostFormValue("recovery_code"), r.PostFormValue("code")
-		method, second := twofactor.CheckMethod(recoveryCode), string(goidc.AMROneTimePassword)
-		check := func() error { return s.twoFactor.Check(ctx, p.Sub, totp, recoveryCode) }
+		attempt := identity.AttemptFrom(r, c.ID)
+		var amr []string
+		var err error
 		switch f := st.SecondFactor; {
 		case totp != "" || recoveryCode != "":
+			amr, err = s.secondFactor.VerifyTOTP(ctx, attempt, p.Sub, p.AMR, totp, recoveryCode)
 		case code == "":
 			return mistake(identity.Invalid("两步验证 is on: send totp or recovery_code"))
 		case f == "":
 			return mistake(identity.Invalid("no code was sent in this auth_session: send two_factor first"))
 		default:
-			method, second = "code", f.AMR()
-			check = func() error { return s.checkSecondFactorCode(ctx, p.Sub, p.AMR, f, code) }
+			amr, err = s.secondFactor.VerifyCode(ctx, attempt, p.Sub, p.AMR, f, code, errNotOffered)
 		}
-		err := s.ids.SecondFactor(ctx, identity.AttemptFrom(r, c.ID), p.Sub, method, check)
 		switch {
 		case err == nil:
-			return signedIn(p.Sub, p.authTime(), withMFA(p.AMR, second), p.Method)
+			return signedIn(p.Sub, p.authTime(), amr, p.Method)
 		case errors.Is(err, twofactor.ErrOff): // turned off meanwhile: nothing to enter
 			return signedIn(p.Sub, p.authTime(), p.AMR, p.Method)
-		case wrongSecondFactor(err):
+		case twofactor.Wrong(err):
 			if p.missed() {
 				if _, err := s.q.DeleteChallengeSession(ctx, hash(token)); err != nil {
 					return answer{}, err
@@ -484,7 +483,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 			return answer{}, invalid(bad.Error())
 		}
 		// The amr says mfa, which signedIn reads as 两步验证 passed.
-		return signedIn(in.Sub, time.Now(), passkey.AMR(in.BackupEligible), identity.MethodPasskey)
+		return signedIn(in.Sub, time.Now(), twofactor.AMRPasskey(nil, in.BackupEligible), identity.MethodPasskey)
 
 	case r.PostFormValue("code") != "":
 		if st.Identifier == "" {
@@ -508,7 +507,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 		if err != nil {
 			return mistake(err)
 		}
-		return signedIn(sub, time.Now(), []string{twofactor.CodeFactor(kind).AMR()}, identity.CodeMethod(kind))
+		return signedIn(sub, time.Now(), twofactor.AMRFirstCode(kind), identity.CodeMethod(kind))
 
 	case r.PostFormValue("identifier") != "":
 		kind, value, err := identity.ParseIdentifier(r.PostFormValue("identifier"))
@@ -568,7 +567,7 @@ func (s *Service) runChallenge(w http.ResponseWriter, r *http.Request) (answer, 
 		if err != nil {
 			return mistake(err)
 		}
-		return signedIn(sub, time.Now(), []string{string(goidc.AMRPassword)}, identity.MethodPassword)
+		return signedIn(sub, time.Now(), twofactor.AMRFirstPassword(), identity.MethodPassword)
 	}
 	return answer{}, invalid("send identifier, code, username and password, provider and authorization_code, or passkey")
 }

@@ -246,3 +246,77 @@ func TestUnbindCodeSecondFactor(t *testing.T) {
 		t.Errorf("me after unbinding: %v %v", sms, email)
 	}
 }
+
+// emailOnly is ALICE with 两步验证 on by her email alone, in a Session in
+// need of reauthentication.
+func (e *env) emailOnly() string {
+	e.t.Helper()
+	e.user("ALICE", "email:alice@example.com")
+	e.password("ALICE", "password1")
+	tok := e.signIn("ALICE", 0)
+	if c := e.call("PUT", tok, "/v1/account/2fa/identifiers/email", nil, nil); c != 204 {
+		e.t.Fatalf("add email: %d", c)
+	}
+	if c := e.call("POST", tok, "/v1/account/2fa", nil, nil); c != 200 {
+		e.t.Fatalf("turn on with email: %d", c)
+	}
+	if _, err := e.pool.Exec(context.Background(), "UPDATE sessions SET auth_time = now() - interval '1 hour'"); err != nil {
+		e.t.Fatal(err)
+	}
+	return tok
+}
+
+// With 两步验证 on by email alone, a code to the email reauthenticates as
+// otp + mfa; the phone, not added, sends nothing.
+func TestReauthenticationWithEmailFactor(t *testing.T) {
+	e := start(t)
+	tok := e.emailOnly()
+	if _, err := e.pool.Exec(context.Background(), "INSERT INTO identifiers (user_id, kind, value) VALUES ('ALICE', 'phone', '+8613800138000')"); err != nil {
+		t.Fatal(err)
+	}
+	if c := e.call("POST", tok, "/v1/account/reauth/code", map[string]string{"kind": "phone"}, nil); c != 422 {
+		t.Errorf("send to the phone, not a factor: %d, want 422", c)
+	}
+	if c := e.call("POST", tok, "/v1/account/reauth/code", map[string]string{"kind": "email"}, nil); c != 204 {
+		t.Fatalf("send to the email: %d", c)
+	}
+	code := e.inbox.take("alice@example.com")
+	if c := e.call("POST", tok, "/v1/account/reauth", map[string]string{"kind": "email", "code": "000000"}, nil); c != 422 {
+		t.Errorf("wrong code: %d", c)
+	}
+	if c := e.call("POST", tok, "/v1/account/reauth", map[string]string{"kind": "email", "code": code}, nil); c != 204 {
+		t.Fatalf("reauth by email: %d", c)
+	}
+	var amr []string
+	if err := e.pool.QueryRow(context.Background(), "SELECT amr FROM sessions").Scan(&amr); err != nil ||
+		!slices.Equal(amr, []string{"otp", "mfa"}) {
+		t.Errorf("amr %v: %v", amr, err)
+	}
+	if got := e.logins("login.failed"); !slices.Equal(got, []string{"code"}) {
+		t.Errorf("login.failed: %v", got)
+	}
+}
+
+// Wrong email codes at reauthentication count toward 2fa:<sub>: the tenth
+// locks 两步验证, and a right code is refused too.
+func TestReauthenticationEmailFactorLock(t *testing.T) {
+	e := start(t)
+	tok := e.emailOnly()
+	for i := range 10 {
+		if c := e.call("POST", tok, "/v1/account/reauth", map[string]string{"kind": "email", "code": "000000"}, nil); c != 422 {
+			t.Fatalf("wrong code %d: %d", i+1, c)
+		}
+	}
+	if c := e.call("POST", tok, "/v1/account/reauth/code", map[string]string{"kind": "email"}, nil); c != 204 {
+		t.Fatalf("send to the email: %d", c)
+	}
+	code := e.inbox.take("alice@example.com")
+	if c := e.call("POST", tok, "/v1/account/reauth", map[string]string{"kind": "email", "code": code}, nil); c != 422 {
+		t.Errorf("right code while locked: %d, want 422", c)
+	}
+	var n int
+	if err := e.pool.QueryRow(context.Background(),
+		"SELECT count(*) FROM audit_log WHERE sub = 'ALICE' AND event = 'login.two_factor_locked'").Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d login.two_factor_locked events: %v", n, err)
+	}
+}

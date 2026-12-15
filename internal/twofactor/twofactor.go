@@ -11,6 +11,7 @@ import (
 	"crypto/sha1"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -27,6 +28,7 @@ import (
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/oidc/goidc"
 )
 
 const (
@@ -55,6 +57,59 @@ const (
 
 // recoveryCodes is how many 恢复码 a set has.
 const recoveryCodes = 10
+
+// SecondStepTries is how many wrong second-step codes (a TOTP code, a 恢复码
+// or a code-factor code) end one login.
+const SecondStepTries = 5
+
+// AMR values the second-factor step composes (RFC 8176).
+const (
+	AMRMFA             = "mfa"
+	AMRPassword        = "pwd"
+	AMROneTimePassword = "otp"
+)
+
+// AMRCode is amr after a code typed for 第二步验证 proved it as second (otp
+// for a TOTP code, a 恢复码 or an email code; sms for an SMS code): the first
+// factor, second unless already there, mfa.
+func AMRCode(amr []string, second string) []string {
+	if !slices.Contains(amr, second) {
+		amr = append(slices.Clone(amr), second)
+	}
+	return append(amr, AMRMFA)
+}
+
+// AMRPasskey is amr after a Passkey proved the User: the first factor, the
+// key (hwk, or swk when synced), mfa. Signing in with a Passkey passes nil as
+// amr; passing 两步验证 with one passes the first factor's.
+func AMRPasskey(amr []string, synced bool) []string {
+	key := string(goidc.AMRHardwareSecuredKey)
+	if synced { // synced through a password manager: software
+		key = string(goidc.AMRSoftwareSecuredKey)
+	}
+	return append(slices.Clone(amr), key, AMRMFA)
+}
+
+// AMRFirstPassword is the amr of a login that passed the password first
+// factor: ["pwd"].
+func AMRFirstPassword() []string { return []string{AMRPassword} }
+
+// AMRFirstCode is the amr of a first-factor login by a code to an Identifier
+// of kind: ["sms"] or ["otp"].
+func AMRFirstCode(kind string) []string { return []string{CodeFactor(kind).AMR()} }
+
+// CountWrong counts one wrong second-step code toward a login's failures and
+// reports whether that was the last of SecondStepTries.
+func CountWrong(failures *int) bool {
+	*failures = *failures + 1
+	return *failures >= SecondStepTries
+}
+
+// Wrong reports whether err is a wrong second-step code: a TOTP code, a
+// 恢复码 or a code sent by a code factor. Those count toward the login's tries.
+func Wrong(err error) bool {
+	return errors.Is(err, ErrCode) || errors.Is(err, ErrRecoveryCode) || errors.Is(err, identity.ErrWrongCode)
+}
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
@@ -200,6 +255,191 @@ func (s *Store) OfferedCodeTo(ctx context.Context, sub string, amr []string, f F
 		return "", refused
 	}
 	return s.CodeTo(ctx, sub, f)
+}
+
+// CodeStore is otp.Service as the second step uses it: sending a code to a
+// phone number or email and checking one.
+type CodeStore interface {
+	Send(ctx context.Context, kind, value, ip string) error
+	Check(ctx context.Context, value, code string) error
+}
+
+// PasskeySignIn is what a Passkey assertion proves: the User and whether the
+// key is synced (backup eligible), which the amr names hwk or swk by.
+// passkey.SignIn is an alias, so *passkey.Store satisfies PasskeyStore.
+type PasskeySignIn struct {
+	Sub            string
+	BackupEligible bool
+}
+
+// PasskeyStore is passkey.Store as the second step uses it.
+type PasskeyStore interface {
+	SecondFactorOptions(ctx context.Context, sub string) (options json.RawMessage, challenge string, err error)
+	SecondFactor(ctx context.Context, sub, challenge string, response []byte) (PasskeySignIn, error)
+	ReauthOptions(ctx context.Context, sub, session string) (json.RawMessage, error)
+	Reauth(ctx context.Context, sub, session string, response []byte) (PasskeySignIn, error)
+}
+
+// AttemptStore is identity.Store as the second step uses it: SecondFactor
+// enforces the IP and 2fa:<sub> lockouts and audits login.failed.
+type AttemptStore interface {
+	SecondFactor(ctx context.Context, a identity.Attempt, sub, method string, check func() error) error
+}
+
+// Step is the shared 第二步验证 step used by the hosted login page, the direct
+// auth API and the account center's reauthentication. It is the one place
+// that lists the factors a login offers, sends code-factor codes, begins and
+// verifies Passkey assertions, checks TOTP codes, 恢复码 and code-factor
+// codes through identity's lockouts (2fa:<sub>) and auditing, counts wrong
+// codes, and composes the amr. Callers only adapt their input (form, JSON,
+// reauth body), keep any pending state, and render; they call:
+//
+//	Offered(ctx, sub, amr)                              - factors offered
+//	SendCode(ctx, sub, amr, f, ip, refused)             - send a code by f
+//	BeginPasskey(ctx, sub)                              - options + challenge
+//	VerifyPasskey(ctx, sub, amr, challenge, response)   - Passkey second step
+//	BeginReauthPasskey(ctx, sub, session)               - reauth options
+//	VerifyReauthPasskey(ctx, sub, session, response)    - reauth Passkey
+//	VerifyTOTP(ctx, a, sub, amr, totp, recovery)        - TOTP or 恢复码
+//	VerifyCode(ctx, a, sub, amr, f, code, refused)      - code-factor code
+//
+// amr is the first factor's amr (nil at reauthentication); the verify
+// methods return the amr including the second factor. Build it with NewStep
+// from twofactor.Store, identity.Store, otp.Service and passkey.Store.
+type Step struct {
+	factors *Store
+	ids     AttemptStore
+	codes   CodeStore
+	keys    PasskeyStore
+}
+
+// NewStep builds the shared second-factor step from its dependencies.
+func NewStep(factors *Store, ids AttemptStore, codes CodeStore, keys PasskeyStore) *Step {
+	return &Step{factors: factors, ids: ids, codes: codes, keys: keys}
+}
+
+// CodeTarget is a code factor the second step offers, with where a code goes
+// as the page shows it (masked).
+type CodeTarget struct {
+	Factor Factor
+	To     string
+}
+
+// Offered is what the second step of a login can be passed with.
+type Offered struct {
+	// Factors are the factors this step offers, in SecondStep order.
+	Factors []Factor
+	// Codes are the code factors among them, with masked destinations.
+	Codes []CodeTarget
+	// HasTOTP: a TOTP is among Factors.
+	HasTOTP bool
+	// Excluded: no verification factor is offered (none usable, or all were
+	// the first factor's own channel), so only a 恢复码 goes on.
+	Excluded bool
+}
+
+// Offered reads sub's factors for the second step of a login whose first
+// factor proved amr (nil at reauthentication: every usable factor): the
+// factors offered (Factors.SecondStep), each code factor with its masked
+// destination, whether a TOTP is offered, and whether none is left.
+func (t *Step) Offered(ctx context.Context, sub string, amr []string) (Offered, error) {
+	f, err := t.factors.SecondFactors(ctx, sub)
+	if err != nil {
+		return Offered{}, err
+	}
+	offered := f.SecondStep(amr)
+	out := Offered{Factors: offered, HasTOTP: slices.Contains(offered, FactorTOTP), Excluded: len(offered) == 0}
+	for _, x := range offered {
+		if x.Kind() == "" {
+			continue
+		}
+		to, err := t.factors.CodeTo(ctx, sub, x)
+		if err != nil {
+			return Offered{}, err
+		}
+		out.Codes = append(out.Codes, CodeTarget{Factor: x, To: identity.Mask(x.Kind(), to)})
+	}
+	return out, nil
+}
+
+// SendCode sends sub the second step's code by f, from ip: only when asked,
+// within the send limits login codes count toward too. refused is returned
+// when f is not offered for this step (not added, its Channel gone, or the
+// first factor's own channel).
+func (t *Step) SendCode(ctx context.Context, sub string, amr []string, f Factor, ip string, refused error) error {
+	to, err := t.factors.OfferedCodeTo(ctx, sub, amr, f, refused)
+	if err != nil {
+		return err
+	}
+	return t.codes.Send(ctx, f.Kind(), to, ip)
+}
+
+// VerifyTOTP checks a TOTP code, or a 恢复码 when recoveryCode is non-empty,
+// for sub as one attempt of the second step whose first factor proved amr. It
+// runs through identity.SecondFactor: the IP and 2fa:<sub> lockouts apply, a
+// wrong code counts and is audited as login.failed with method totp or
+// recovery_code, and a 恢复码 is consumed. On success it returns amr with otp
+// and mfa. ErrOff means 两步验证 was turned off meanwhile.
+func (t *Step) VerifyTOTP(ctx context.Context, a identity.Attempt, sub string, amr []string, totp, recoveryCode string) ([]string, error) {
+	err := t.ids.SecondFactor(ctx, a, sub, CheckMethod(recoveryCode), func() error {
+		return t.factors.Check(ctx, sub, totp, recoveryCode)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return AMRCode(amr, AMROneTimePassword), nil
+}
+
+// VerifyCode checks code, sent to sub by the code factor f, as one attempt of
+// the second step of a login whose first factor proved amr. f must be offered
+// for this step, else refused is returned. It runs through
+// identity.SecondFactor with method code: the IP and 2fa:<sub> lockouts
+// apply, a wrong code counts and is audited as login.failed. On success it
+// returns amr with f's amr (sms or otp) and mfa.
+func (t *Step) VerifyCode(ctx context.Context, a identity.Attempt, sub string, amr []string, f Factor, code string, refused error) ([]string, error) {
+	to, err := t.factors.OfferedCodeTo(ctx, sub, amr, f, refused)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.ids.SecondFactor(ctx, a, sub, "code", func() error { return t.codes.Check(ctx, to, code) }); err != nil {
+		return nil, err
+	}
+	return AMRCode(amr, f.AMR()), nil
+}
+
+// BeginPasskey begins a Passkey assertion for sub to pass 第二步验证 with: the
+// options for the browser or App and the challenge for the caller to keep
+// until VerifyPasskey. ErrNoPasskeys and ErrOff are passkey.Store's.
+func (t *Step) BeginPasskey(ctx context.Context, sub string) (json.RawMessage, string, error) {
+	return t.keys.SecondFactorOptions(ctx, sub)
+}
+
+// VerifyPasskey checks response against challenge, a 第二步验证 assertion by
+// sub, and returns amr with the Passkey's key and mfa. A refused assertion
+// counts toward neither the login nor 2fa:<sub>.
+func (t *Step) VerifyPasskey(ctx context.Context, sub string, amr []string, challenge string, response []byte) ([]string, error) {
+	in, err := t.keys.SecondFactor(ctx, sub, challenge, response)
+	if err != nil {
+		return nil, err
+	}
+	return AMRPasskey(amr, in.BackupEligible), nil
+}
+
+// BeginReauthPasskey begins a Passkey assertion for sub to reauthenticate
+// session (the account center): the options only; passkey.Store keeps the
+// challenge for the Session.
+func (t *Step) BeginReauthPasskey(ctx context.Context, sub, session string) (json.RawMessage, error) {
+	return t.keys.ReauthOptions(ctx, sub, session)
+}
+
+// VerifyReauthPasskey checks response, reauthenticating session with sub's
+// Passkey, and returns amr [key, mfa].
+func (t *Step) VerifyReauthPasskey(ctx context.Context, sub, session string, response []byte) ([]string, error) {
+	in, err := t.keys.Reauth(ctx, sub, session, response)
+	if err != nil {
+		return nil, err
+	}
+	return AMRPasskey(nil, in.BackupEligible), nil
 }
 
 // AddCode adds sub's phone number or email (kind) as a second factor,
