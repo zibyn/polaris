@@ -45,13 +45,14 @@ type Store struct {
 	pool    *pgxpool.Pool
 	q       *sqlc.Queries
 	keyring *crypt.Keyring
+	ids     *identity.Store
 }
 
 // loginTTL is how long a sign-in at a Provider may take to come back.
 const loginTTL = 10 * time.Minute
 
-func NewStore(pool *pgxpool.Pool, keyring *crypt.Keyring) *Store {
-	return &Store{pool: pool, q: sqlc.New(pool), keyring: keyring}
+func NewStore(pool *pgxpool.Pool, keyring *crypt.Keyring, ids *identity.Store) *Store {
+	return &Store{pool: pool, q: sqlc.New(pool), keyring: keyring, ids: ids}
 }
 
 // Settings are a Provider as an admin may read them: secret fields show only
@@ -464,7 +465,7 @@ func (s *Store) build(ctx context.Context, id string, enabledOnly bool) (Redirec
 // is their last way to sign in, then runs the Provider's unlink hook.
 // Audited as done by by: the User, or an admin.
 func (s *Store) Unbind(ctx context.Context, userID, id string, by audit.Actor) error {
-	subject, sealedToken, err := identity.New(s.pool, s.keyring).RemoveExternalIdentity(ctx, userID, id, by)
+	subject, sealedToken, err := s.ids.RemoveExternalIdentity(ctx, userID, id, by)
 	if err != nil {
 		return err
 	}

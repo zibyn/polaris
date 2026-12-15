@@ -22,8 +22,6 @@ import (
 
 	"github.com/zibyn/polaris/internal/audit"
 	"github.com/zibyn/polaris/internal/brand"
-	"github.com/zibyn/polaris/internal/channel"
-	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/oidcstore"
@@ -67,19 +65,26 @@ type Service struct {
 	profiles     *profile.Store
 }
 
-func New(pool *pgxpool.Pool, keyring *crypt.Keyring, issuer string) (*Service, error) {
-	passkeys, err := passkey.New(pool, issuer)
-	if err != nil {
-		return nil, err
-	}
+// Deps are the shared dependencies the account service is built from.
+type Deps struct {
+	Pool      *pgxpool.Pool
+	Keys      *oidcstore.Keys
+	IDs       *identity.Store
+	TwoFactor *twofactor.Store
+	Codes     *otp.Service
+	Providers *provider.Store
+	Passkeys  *passkey.Store
+	Profiles  *profile.Store
+}
+
+func New(issuer string, d Deps) *Service {
 	s := &Service{
-		issuer: issuer, pool: pool, q: sqlc.New(pool), keys: oidcstore.NewKeys(pool, keyring),
-		ids: identity.New(pool, keyring), codes: otp.New(pool, channel.NewStore(pool, keyring)),
-		twoFactor: twofactor.New(pool, keyring), providers: provider.NewStore(pool, keyring),
-		passkeys: passkeys, profiles: profile.New(pool, issuer),
+		issuer: issuer, pool: d.Pool, q: sqlc.New(d.Pool), keys: d.Keys,
+		ids: d.IDs, codes: d.Codes, twoFactor: d.TwoFactor, providers: d.Providers,
+		passkeys: d.Passkeys, profiles: d.Profiles,
 	}
 	s.secondFactor = twofactor.NewStep(s.twoFactor, s.ids, s.codes, s.passkeys)
-	return s, nil
+	return s
 }
 
 type callerKey struct{}

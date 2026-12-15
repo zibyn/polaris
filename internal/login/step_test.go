@@ -12,9 +12,17 @@ import (
 	"time"
 
 	"github.com/zibyn/polaris/internal/audit"
+	"github.com/zibyn/polaris/internal/channel"
 	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/dbtest"
+	"github.com/zibyn/polaris/internal/identity"
+	"github.com/zibyn/polaris/internal/oidcstore"
+	"github.com/zibyn/polaris/internal/otp"
+	"github.com/zibyn/polaris/internal/passkey"
+	"github.com/zibyn/polaris/internal/pow"
+	"github.com/zibyn/polaris/internal/profile"
+	"github.com/zibyn/polaris/internal/provider"
 	"github.com/zibyn/polaris/internal/twofactor"
 )
 
@@ -31,11 +39,28 @@ func TestNextStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(ctx, pool, keyring, "https://issuer.example")
+	const issuer = "https://issuer.example"
+	keys := oidcstore.NewKeys(pool, keyring)
+	ids := identity.New(pool, keyring)
+	tf := twofactor.New(pool, keyring)
+	channels := channel.NewStore(pool, keyring)
+	codes := otp.New(pool, channels)
+	providers := provider.NewStore(pool, keyring, ids)
+	passkeys, err := passkey.New(pool, issuer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tf := twofactor.New(pool, keyring)
+	work, err := pow.New(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(ctx, issuer, Deps{
+		Pool: pool, Keys: keys, OIDC: oidcstore.New(pool, keyring), IDs: ids, TwoFactor: tf,
+		Codes: codes, PoW: work, Providers: providers, Passkeys: passkeys, Profiles: profile.New(pool, issuer),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	seq := 0
 	unique := func(prefix string) string {

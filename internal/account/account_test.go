@@ -40,19 +40,26 @@ import (
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/login"
 	"github.com/zibyn/polaris/internal/oidcstore"
+	"github.com/zibyn/polaris/internal/otp"
+	"github.com/zibyn/polaris/internal/passkey"
+	"github.com/zibyn/polaris/internal/pow"
+	"github.com/zibyn/polaris/internal/profile"
 	"github.com/zibyn/polaris/internal/provider"
 	"github.com/zibyn/polaris/internal/provider/apple/appletest"
 	"github.com/zibyn/polaris/internal/server"
+	"github.com/zibyn/polaris/internal/twofactor"
 	"github.com/zibyn/polaris/internal/webhook"
 )
 
 type env struct {
-	t       *testing.T
-	pool    *pgxpool.Pool
-	keyring *crypt.Keyring
-	issuer  string
-	keys    *oidcstore.Keys
-	inbox   *inbox
+	t         *testing.T
+	pool      *pgxpool.Pool
+	keyring   *crypt.Keyring
+	issuer    string
+	keys      *oidcstore.Keys
+	ids       *identity.Store
+	providers *provider.Store
+	inbox     *inbox
 	// cookies maps signIn's access tokens to their Session's cookie.
 	cookies map[string]string
 }
@@ -77,20 +84,38 @@ func start(t *testing.T) *env {
 	// A Passkey's RP ID is the issuer's hostname, which may not be an IP
 	// address; the test server is reached at localhost.
 	issuer := "http://localhost:" + strconv.Itoa(ts.Listener.Addr().(*net.TCPAddr).Port)
-	auth, err := login.New(ctx, pool, keyring, issuer) // Providers come back to its callback
+	ids := identity.New(pool, keyring)
+	twoFactor := twofactor.New(pool, keyring)
+	channels := channel.NewStore(pool, keyring)
+	codes := otp.New(pool, channels)
+	providers := provider.NewStore(pool, keyring, ids)
+	passkeys, err := passkey.New(pool, issuer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	accountSvc, err := account.New(pool, keyring, issuer)
+	profiles := profile.New(pool, issuer)
+	oidc := oidcstore.New(pool, keyring)
+	work, err := pow.New(ctx, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
+	auth, err := login.New(ctx, issuer, login.Deps{
+		Pool: pool, Keys: keys, OIDC: oidc, IDs: ids, TwoFactor: twoFactor,
+		Codes: codes, PoW: work, Providers: providers, Passkeys: passkeys, Profiles: profiles,
+	}) // Providers come back to its callback
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountSvc := account.New(issuer, account.Deps{
+		Pool: pool, Keys: keys, IDs: ids, TwoFactor: twoFactor,
+		Codes: codes, Providers: providers, Passkeys: passkeys, Profiles: profiles,
+	})
 	ts.Config.Handler = server.New(pool.Ping, http.NotFoundHandler(), nil, auth.Register, accountSvc.Register)
-	e := &env{t: t, pool: pool, keyring: keyring, issuer: issuer, keys: keys, inbox: &inbox{codes: map[string]string{}}, cookies: map[string]string{}}
+	e := &env{t: t, pool: pool, keyring: keyring, issuer: issuer, keys: keys, ids: ids, providers: providers, inbox: &inbox{codes: map[string]string{}}, cookies: map[string]string{}}
 	hook := httptest.NewServer(e.inbox)
 	t.Cleanup(hook.Close)
 	for _, kind := range []string{"phone", "email"} {
-		if err := channel.NewStore(pool, keyring).Put(ctx, kind, "webhook", map[string]string{"url": hook.URL, "secret": "s"}, audit.User("")); err != nil {
+		if err := channels.Put(ctx, kind, "webhook", map[string]string{"url": hook.URL, "secret": "s"}, audit.User("")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -320,7 +345,7 @@ func (e *env) logins(event string) []string {
 // password sets sub's password.
 func (e *env) password(sub, password string) {
 	e.t.Helper()
-	if err := identity.New(e.pool, e.keyring).SetPassword(context.Background(), sub, password); err != nil {
+	if err := e.ids.SetPassword(context.Background(), sub, password); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -1035,7 +1060,7 @@ func TestDeleteAccountRevokesApple(t *testing.T) {
 	e := start(t)
 	ctx := context.Background()
 	apple := appletest.Start(t)
-	providers := provider.NewStore(e.pool, e.keyring)
+	providers := e.providers
 	if err := providers.Create(ctx, "apple", "apple", "Apple", apple.Config(), audit.User("")); err != nil {
 		t.Fatal(err)
 	}

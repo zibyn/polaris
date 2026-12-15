@@ -17,10 +17,7 @@ var updateSnapshot = flag.Bool("update", false, "rewrite testdata/openapi.json")
 // The Management API's OpenAPI document is the /v1 contract; it is kept in
 // testdata so every change to it shows in a diff.
 func TestOpenAPISnapshot(t *testing.T) {
-	svc, err := management.New(nil, nil, "https://polaris.example")
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc := management.New("https://polaris.example", management.Deps{})
 	mux := http.NewServeMux()
 	svc.Register(mux)
 	w := httptest.NewRecorder()

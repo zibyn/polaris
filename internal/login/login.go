@@ -25,8 +25,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zibyn/polaris/internal/brand"
-	"github.com/zibyn/polaris/internal/channel"
-	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db/sqlc"
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/metrics"
@@ -91,11 +89,25 @@ type Service struct {
 	origin       *http.CrossOriginProtection
 }
 
+// Deps are the shared dependencies the login service is built from.
+type Deps struct {
+	Pool      *pgxpool.Pool
+	Keys      *oidcstore.Keys
+	OIDC      *oidcstore.Store
+	IDs       *identity.Store
+	TwoFactor *twofactor.Store
+	Codes     *otp.Service
+	PoW       *pow.PoW
+	Providers *provider.Store
+	Passkeys  *passkey.Store
+	Profiles  *profile.Store
+}
+
 // New builds the provider and points the redirect URIs of the console and
 // the account center at issuer, which only the running instance knows.
-func New(ctx context.Context, pool *pgxpool.Pool, keyring *crypt.Keyring, issuer string) (*Service, error) {
+func New(ctx context.Context, issuer string, d Deps) (*Service, error) {
 	for client, path := range map[string]string{identity.ConsoleClientID: "/console", identity.AccountClientID: "/account"} {
-		if err := sqlc.New(pool).SetRedirectURIs(ctx, sqlc.SetRedirectURIsParams{
+		if err := sqlc.New(d.Pool).SetRedirectURIs(ctx, sqlc.SetRedirectURIsParams{
 			ClientID:               client,
 			RedirectUris:           []string{issuer + path + "/callback"},
 			PostLogoutRedirectUris: []string{issuer + path},
@@ -103,34 +115,26 @@ func New(ctx context.Context, pool *pgxpool.Pool, keyring *crypt.Keyring, issuer
 			return nil, err
 		}
 	}
-	work, err := pow.New(ctx, pool)
-	if err != nil {
-		return nil, err
-	}
-	passkeys, err := passkey.New(pool, issuer)
-	if err != nil {
-		return nil, err
-	}
 	s := &Service{
 		issuer:    issuer,
-		q:         sqlc.New(pool),
-		ids:       identity.New(pool, keyring),
-		twoFactor: twofactor.New(pool, keyring),
-		codes:     otp.New(pool, channel.NewStore(pool, keyring)),
-		pow:       work,
-		providers: provider.NewStore(pool, keyring),
-		passkeys:  passkeys,
-		profiles:  profile.New(pool, issuer),
+		q:         sqlc.New(d.Pool),
+		ids:       d.IDs,
+		twoFactor: d.TwoFactor,
+		codes:     d.Codes,
+		pow:       d.PoW,
+		providers: d.Providers,
+		passkeys:  d.Passkeys,
+		profiles:  d.Profiles,
 		origin:    http.NewCrossOriginProtection(),
 	}
 	s.secondFactor = twofactor.NewStep(s.twoFactor, s.ids, s.codes, s.passkeys)
-	store := oidcstore.New(pool, keyring)
+	store := d.OIDC
 	s.store = store
 	store.Scopes = strings.Join([]string{goidc.ScopeOpenID.ID, goidc.ScopeOfflineAccess.ID, goidc.ScopePhone.ID, goidc.ScopeEmail.ID,
 		goidc.ScopeProfile.ID, goidc.ScopeAddress.ID}, " ")
 	op, err := oidcop.New(oidcop.Config{
 		Issuer:              issuer,
-		JWKS:                oidcstore.NewKeys(pool, keyring).JWKS,
+		JWKS:                d.Keys.JWKS,
 		IDTokenAlgs:         []goidc.SignatureAlgorithm{goidc.SigAlgRS256},
 		GrantManager:        store,
 		ClientManager:       store,

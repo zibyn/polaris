@@ -24,7 +24,7 @@ import (
 func (e *env) addGoogle() *providertest.Upstream {
 	e.t.Helper()
 	up := providertest.Start(e.t, provider.CallbackURL(e.issuer, "google"))
-	if err := provider.NewStore(e.pool, e.keyring).Create(context.Background(), "google", "oidc", "Google",
+	if err := e.providers.Create(context.Background(), "google", "oidc", "Google",
 		map[string]string{"issuer": up.Issuer, "client_id": "upstream", "client_secret": "shh"}, audit.User("")); err != nil {
 		e.t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func (e *env) addGoogle() *providertest.Upstream {
 func (e *env) addOAuth2() *oauth2test.Fake {
 	e.t.Helper()
 	f := oauth2test.Start(e.t)
-	if err := provider.NewStore(e.pool, e.keyring).Create(context.Background(), "oauth2", "oauth2", "OAuth2", f.Config(), audit.User("")); err != nil {
+	if err := e.providers.Create(context.Background(), "oauth2", "oauth2", "OAuth2", f.Config(), audit.User("")); err != nil {
 		e.t.Fatal(err)
 	}
 	return f
@@ -165,7 +165,7 @@ func TestUnbindExternalIdentity(t *testing.T) {
 	ctx := context.Background()
 	e.user("ALICE", "phone:+8613800138000")
 	e.addGoogle()
-	providers := provider.NewStore(e.pool, e.keyring)
+	providers := e.providers
 	if err := providers.Create(ctx, "apple", "revoking", "Apple", map[string]string{}, audit.User("")); err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestDisabledProviderIsNoLoginPath(t *testing.T) {
 	if q := e.redirect(tok, "/v1/account/providers/google/bind"); q.Get("bound") != "google" {
 		t.Fatalf("bind: %v", q)
 	}
-	if err := provider.NewStore(e.pool, e.keyring).SetEnabled(context.Background(), "google", false, audit.User("")); err != nil {
+	if err := e.providers.SetEnabled(context.Background(), "google", false, audit.User("")); err != nil {
 		t.Fatal(err)
 	}
 	if c := e.call("DELETE", tok, "/v1/account/identifiers/phone", nil, nil); c != 422 {

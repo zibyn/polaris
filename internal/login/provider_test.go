@@ -1,7 +1,6 @@
 package login_test
 
 import (
-	"bytes"
 	"context"
 	"html"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/zibyn/polaris/internal/audit"
-	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/provider"
 	_ "github.com/zibyn/polaris/internal/provider/oidc"
 	"github.com/zibyn/polaris/internal/provider/providertest"
@@ -42,10 +40,7 @@ func (e *env) addGoogle() *upstream {
 	return up
 }
 
-func (e *env) providers() *provider.Store {
-	keyring, _ := crypt.NewKeyring(1, map[byte][]byte{1: bytes.Repeat([]byte{7}, 32)})
-	return provider.NewStore(e.pool, keyring)
-}
+func (e *env) providers() *provider.Store { return e.prov }
 
 var providerFormRE = regexp.MustCompile(`(?s)<form[^>]*action="([^"]+)"[^>]*>\s*<input type="hidden" name="op" value="provider">(.*?)</form>`)
 

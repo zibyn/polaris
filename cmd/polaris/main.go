@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zibyn/polaris/internal/account"
+	"github.com/zibyn/polaris/internal/channel"
 	// Channel plugins and Provider types register themselves (ADR 0004).
 	_ "github.com/zibyn/polaris/internal/channel/aliyun"
 	_ "github.com/zibyn/polaris/internal/channel/smtp"
@@ -34,6 +35,8 @@ import (
 	"github.com/zibyn/polaris/internal/otp"
 	"github.com/zibyn/polaris/internal/passkey"
 	"github.com/zibyn/polaris/internal/pow"
+	"github.com/zibyn/polaris/internal/profile"
+	"github.com/zibyn/polaris/internal/provider"
 	_ "github.com/zibyn/polaris/internal/provider/apple"
 	_ "github.com/zibyn/polaris/internal/provider/dingtalk"
 	_ "github.com/zibyn/polaris/internal/provider/feishu"
@@ -44,6 +47,7 @@ import (
 	_ "github.com/zibyn/polaris/internal/provider/oidc"
 	_ "github.com/zibyn/polaris/internal/provider/wecom"
 	"github.com/zibyn/polaris/internal/server"
+	"github.com/zibyn/polaris/internal/twofactor"
 	"github.com/zibyn/polaris/internal/webhook"
 	"github.com/zibyn/polaris/web"
 )
@@ -84,16 +88,35 @@ func serve() error {
 	if err := db.Migrate(ctx, pool); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
+	// Shared domain stores: built once here and injected into every service.
 	keys := oidcstore.NewKeys(pool, keyring)
 	if err := keys.Ensure(ctx); err != nil {
 		return fmt.Errorf("signing key: %w", err)
 	}
-	if token, err := identity.New(pool, keyring).SetupToken(ctx); err != nil {
+	ids := identity.New(pool, keyring)
+	if token, err := ids.SetupToken(ctx); err != nil {
 		return fmt.Errorf("setup token: %w", err)
 	} else if token != "" {
 		slog.Warn("no admin yet: open the setup page to create the owner", "url", cfg.Issuer+"/setup?token="+token)
 	}
-	auth, err := login.New(ctx, pool, keyring, cfg.Issuer)
+	channels := channel.NewStore(pool, keyring)
+	twoFactor := twofactor.New(pool, keyring)
+	codes := otp.New(pool, channels)
+	providers := provider.NewStore(pool, keyring, ids)
+	passkeys, err := passkey.New(pool, cfg.Issuer)
+	if err != nil {
+		return err
+	}
+	profiles := profile.New(pool, cfg.Issuer)
+	oidc := oidcstore.New(pool, keyring)
+	work, err := pow.New(ctx, pool)
+	if err != nil {
+		return err
+	}
+	auth, err := login.New(ctx, cfg.Issuer, login.Deps{
+		Pool: pool, Keys: keys, OIDC: oidc, IDs: ids, TwoFactor: twoFactor,
+		Codes: codes, PoW: work, Providers: providers, Passkeys: passkeys, Profiles: profiles,
+	})
 	if err != nil {
 		return err
 	}
@@ -102,14 +125,14 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	accountSvc, err := account.New(pool, keyring, cfg.Issuer)
-	if err != nil {
-		return err
-	}
-	managementSvc, err := management.New(pool, keyring, cfg.Issuer)
-	if err != nil {
-		return err
-	}
+	accountSvc := account.New(cfg.Issuer, account.Deps{
+		Pool: pool, Keys: keys, IDs: ids, TwoFactor: twoFactor,
+		Codes: codes, Providers: providers, Passkeys: passkeys, Profiles: profiles,
+	})
+	managementSvc := management.New(cfg.Issuer, management.Deps{
+		Pool: pool, Keyring: keyring, Keys: keys, Channels: channels, TwoFactor: twoFactor,
+		Providers: providers, Passkeys: passkeys, IDs: ids, Codes: codes, Profiles: profiles,
+	})
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: server.New(pool.Ping, spa, cfg.TrustedProxies, auth.Register,

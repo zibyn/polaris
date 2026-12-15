@@ -32,7 +32,13 @@ import (
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/login"
 	"github.com/zibyn/polaris/internal/oidcstore"
+	"github.com/zibyn/polaris/internal/otp"
+	"github.com/zibyn/polaris/internal/passkey"
+	"github.com/zibyn/polaris/internal/pow"
+	"github.com/zibyn/polaris/internal/profile"
+	"github.com/zibyn/polaris/internal/provider"
 	"github.com/zibyn/polaris/internal/server"
+	"github.com/zibyn/polaris/internal/twofactor"
 )
 
 const (
@@ -47,6 +53,7 @@ type env struct {
 	issuer string
 	client *http.Client // a browser: keeps cookies, stops at redirects
 	ids    *identity.Store
+	prov   *provider.Store
 	pool   *pgxpool.Pool
 	inbox  *inbox
 	ua     string // the User-Agent the browser sends, if set
@@ -67,7 +74,8 @@ func start(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := oidcstore.NewKeys(pool, keyring).Ensure(ctx); err != nil {
+	keys := oidcstore.NewKeys(pool, keyring)
+	if err := keys.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := oidcstore.CreateApplication(ctx, pool, oidcstore.Application{
@@ -86,18 +94,36 @@ func start(t *testing.T) *env {
 	transport := client.Transport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // test server, not production
 	client.Transport = transport
-	auth, err := login.New(ctx, pool, keyring, issuer)
+	ids := identity.New(pool, keyring)
+	twoFactor := twofactor.New(pool, keyring)
+	channels := channel.NewStore(pool, keyring)
+	codes := otp.New(pool, channels)
+	providers := provider.NewStore(pool, keyring, ids)
+	passkeys, err := passkey.New(pool, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := profile.New(pool, issuer)
+	oidc := oidcstore.New(pool, keyring)
+	work, err := pow.New(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := login.New(ctx, issuer, login.Deps{
+		Pool: pool, Keys: keys, OIDC: oidc, IDs: ids, TwoFactor: twoFactor,
+		Codes: codes, PoW: work, Providers: providers, Passkeys: passkeys, Profiles: profiles,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Loopback is a trusted proxy, so a test may come from any e.ip.
 	ts.Config.Handler = server.New(pool.Ping, http.NotFoundHandler(), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, auth.Register)
-	e := &env{t: t, issuer: issuer, client: client, ids: identity.New(pool, keyring), pool: pool, inbox: &inbox{codes: map[string]string{}}}
+	e := &env{t: t, issuer: issuer, client: client, ids: ids, prov: providers, pool: pool, inbox: &inbox{codes: map[string]string{}}}
 	e.newBrowser()
 	hook := httptest.NewServer(e.inbox)
 	t.Cleanup(hook.Close)
 	for _, kind := range []string{"phone", "email"} {
-		if err := channel.NewStore(pool, keyring).Put(ctx, kind, "webhook", map[string]string{"url": hook.URL, "secret": "s"}, audit.User("")); err != nil {
+		if err := channels.Put(ctx, kind, "webhook", map[string]string{"url": hook.URL, "secret": "s"}, audit.User("")); err != nil {
 			t.Fatal(err)
 		}
 	}

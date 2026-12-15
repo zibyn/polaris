@@ -48,13 +48,26 @@ type Service struct {
 	profiles  *profile.Store
 }
 
-func New(pool *pgxpool.Pool, keyring *crypt.Keyring, issuer string) (*Service, error) {
-	passkeys, err := passkey.New(pool, issuer)
-	if err != nil {
-		return nil, err
+// Deps are the shared dependencies the management service is built from.
+type Deps struct {
+	Pool      *pgxpool.Pool
+	Keyring   *crypt.Keyring
+	Keys      *oidcstore.Keys
+	Channels  *channel.Store
+	TwoFactor *twofactor.Store
+	Providers *provider.Store
+	Passkeys  *passkey.Store
+	IDs       *identity.Store
+	Codes     *otp.Service
+	Profiles  *profile.Store
+}
+
+func New(issuer string, d Deps) *Service {
+	return &Service{
+		issuer: issuer, pool: d.Pool, keyring: d.Keyring, q: sqlc.New(d.Pool), keys: d.Keys,
+		channels: d.Channels, twoFactor: d.TwoFactor, providers: d.Providers,
+		passkeys: d.Passkeys, ids: d.IDs, codes: d.Codes, profiles: d.Profiles,
 	}
-	channels := channel.NewStore(pool, keyring)
-	return &Service{issuer: issuer, pool: pool, keyring: keyring, q: sqlc.New(pool), keys: oidcstore.NewKeys(pool, keyring), channels: channels, twoFactor: twofactor.New(pool, keyring), providers: provider.NewStore(pool, keyring), passkeys: passkeys, ids: identity.New(pool, keyring), codes: otp.New(pool, channels), profiles: profile.New(pool, issuer)}, nil
 }
 
 type callerKey struct{}

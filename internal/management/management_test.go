@@ -18,6 +18,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/zibyn/polaris/internal/channel"
 	"github.com/zibyn/polaris/internal/crypt"
 	"github.com/zibyn/polaris/internal/db"
 	"github.com/zibyn/polaris/internal/db/dbtest"
@@ -25,7 +26,12 @@ import (
 	"github.com/zibyn/polaris/internal/identity"
 	"github.com/zibyn/polaris/internal/management"
 	"github.com/zibyn/polaris/internal/oidcstore"
+	"github.com/zibyn/polaris/internal/otp"
+	"github.com/zibyn/polaris/internal/passkey"
+	"github.com/zibyn/polaris/internal/profile"
+	"github.com/zibyn/polaris/internal/provider"
 	"github.com/zibyn/polaris/internal/server"
+	"github.com/zibyn/polaris/internal/twofactor"
 )
 
 type env struct {
@@ -67,10 +73,17 @@ func start(t *testing.T) *env {
 	// A Passkey's RP ID is the issuer's hostname, which may not be an IP
 	// address; the test server is reached at localhost.
 	issuer := "http://localhost:" + strconv.Itoa(ts.Listener.Addr().(*net.TCPAddr).Port)
-	svc, err := management.New(pool, keyring, issuer)
+	channels := channel.NewStore(pool, keyring)
+	twoFactor := twofactor.New(pool, keyring)
+	providers := provider.NewStore(pool, keyring, ids)
+	passkeys, err := passkey.New(pool, issuer)
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc := management.New(issuer, management.Deps{
+		Pool: pool, Keyring: keyring, Keys: keys, Channels: channels, TwoFactor: twoFactor,
+		Providers: providers, Passkeys: passkeys, IDs: ids, Codes: otp.New(pool, channels), Profiles: profile.New(pool, issuer),
+	})
 	ts.Config.Handler = server.New(pool.Ping, http.NotFoundHandler(), nil, svc.Register)
 	return &env{t: t, pool: pool, issuer: issuer, keys: keys, keyring: keyring, ids: ids, owner: owner}
 }
