@@ -34,6 +34,11 @@ export async function startFakeOP(port = 0) {
 		/** Claims added to the next ID tokens, as a profile change would. */
 		profile: { name: "Ada" } as Record<string, unknown>,
 		refreshRequests: 0,
+		/** Makes the next refresh requests fail this way instead of rotating. */
+		refreshError: null as
+			| null
+			| "network"
+			| { status: number; body: Record<string, unknown> },
 		/** The last /authorize query. */
 		authorizeParams: new URLSearchParams(),
 		/** Ends every Session: their refresh tokens stop working. */
@@ -67,6 +72,9 @@ export async function startFakeOP(port = 0) {
 			id_token: await new SignJWT({
 				nonce: g.nonce,
 				sid: "sess-1",
+				amr: ["pwd"],
+				auth_time: Math.floor(Date.now() / 1000),
+				acr: "urn:polaris:test",
 				...op.profile,
 			})
 				.setProtectedHeader({ alg: "RS256", kid: "k1" })
@@ -156,6 +164,13 @@ export async function startFakeOP(port = 0) {
 				}
 				if (form.get("grant_type") === "refresh_token") {
 					op.refreshRequests++;
+					if (op.refreshError === "network") {
+						req.socket.destroy();
+						return;
+					}
+					if (op.refreshError) {
+						return json(op.refreshError.status, op.refreshError.body);
+					}
 					const rt = form.get("refresh_token") ?? "";
 					const g = refreshTokens.get(rt);
 					if (!g) return json(400, { error: "invalid_grant" });

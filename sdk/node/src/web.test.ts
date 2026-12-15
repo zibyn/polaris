@@ -19,6 +19,7 @@ beforeEach(() => {
 	op.issueRefreshTokens = true;
 	op.profile = { name: "Ada" };
 	op.refreshRequests = 0;
+	op.refreshError = null;
 });
 
 const setup = () => {
@@ -59,6 +60,43 @@ test("signing in leaves a session with the user and access token", async () => {
 		"protocol claims are not the user's",
 	);
 	assert.ok(session?.accessToken);
+	assert.deepEqual(headers.getSetCookie(), []);
+});
+
+test("the session user has the User's claims, not the token's protocol claims", async () => {
+	const { polaris, browser } = setup();
+	await signIn(browser);
+	const { session } = await polaris.getSession(browser.request("/"));
+	assert.ok(session);
+	const user = session.user;
+	assert.equal(user.sub, "user-1");
+	assert.equal(user.name, "Ada");
+	for (const claim of [
+		"iss",
+		"aud",
+		"exp",
+		"iat",
+		"nonce",
+		"sid",
+		"amr",
+		"auth_time",
+		"acr",
+	]) {
+		assert.equal(
+			Object.hasOwn(user, claim),
+			false,
+			`${claim} is a protocol claim, not the user's`,
+		);
+	}
+});
+
+test("an access token with more than 30 seconds left is not refreshed", async () => {
+	const { polaris, browser } = setup();
+	op.accessTTL = 45;
+	await signIn(browser);
+	const { session, headers } = await polaris.getSession(browser.request("/"));
+	assert.ok(session);
+	assert.equal(op.refreshRequests, 0);
 	assert.deepEqual(headers.getSetCookie(), []);
 });
 
@@ -107,6 +145,33 @@ test("a refused refresh signs the user out and clears the cookie", async () => {
 	assert.equal(session, null);
 	browser.store(headers);
 	assert.equal(browser.cookies.has("polaris.session"), false);
+});
+
+test("a refresh that fails for another reason keeps the cookie and throws", async (t) => {
+	const cases = [
+		["invalid_client", { status: 401, body: { error: "invalid_client" } }],
+		["429", { status: 429, body: { error: "invalid_request" } }],
+		["5xx", { status: 503, body: { error: "server_error" } }],
+		["network", "network"],
+	] as const;
+	for (const [name, refreshError] of cases) {
+		await t.test(name, async () => {
+			const { polaris, browser } = setup();
+			op.accessTTL = 30;
+			await signIn(browser);
+			op.refreshError = refreshError;
+			const before = browser.cookieHeader();
+
+			await assert.rejects(polaris.getSession(browser.request("/")));
+			assert.equal(browser.cookieHeader(), before, "the cookie is kept");
+			assert.equal(browser.cookies.has("polaris.session"), true);
+
+			// The same refresh token still works once the server is back.
+			op.refreshError = null;
+			const { session } = await polaris.getSession(browser.request("/"));
+			assert.equal(session?.user.sub, "user-1");
+		});
+	}
 });
 
 test("read-only, an expired access token reads as signed out without refreshing", async () => {
@@ -207,7 +272,7 @@ test("the session route gives the front end the user, not the token", async () =
 
 test("a session too big for one cookie is split and read back", async () => {
 	const { polaris, browser } = setup();
-	op.profile = { name: "Ada", bio: "x".repeat(6000) };
+	op.profile = { name: "x".repeat(6000) };
 	await signIn(browser);
 	assert.ok(
 		browser.cookies.has("polaris.session.0") &&
@@ -216,7 +281,7 @@ test("a session too big for one cookie is split and read back", async () => {
 	assert.equal(browser.cookies.has("polaris.session"), false);
 	for (const c of browser.cookies.values()) assert.ok(c.length < 4000);
 	const { session } = await polaris.getSession(browser.request("/"));
-	assert.equal((session?.user.bio as string).length, 6000);
+	assert.equal((session?.user.name as string).length, 6000);
 
 	// Shrinking back to one cookie clears the chunks.
 	op.profile = { name: "Ada" };
