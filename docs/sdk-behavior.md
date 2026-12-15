@@ -1,6 +1,6 @@
 # SDK 行为说明
 
-官方 SDK 有两种形态:直连 App(KMP)和 Web(Node)。直连 App 走直连认证 API,登录与登出方式有自己的规则,见“直连 App（KMP）”;两边共用的刷新、令牌重用与登出原则见“跨 SDK 规则”。不用 SDK、自己调 HTTP API 的集成方也必须做到其中标 **必须** 的几条。端点细节见 `/v1/auth/openapi.json`。
+官方 SDK 的登录与会话有两种形态:直连 App(KMP)和 Web(Node);Go SDK 只做 API 后端的令牌校验(access token 与 logout token),见 [protocol.md](spec/protocol.md)。直连 App 走直连认证 API,登录与登出方式有自己的规则,见“直连 App（KMP）”;两边共用的刷新、令牌重用与登出原则见“跨 SDK 规则”。不用 SDK、自己调 HTTP API 的集成方也必须做到其中标 **必须** 的几条。端点细节见 `/v1/auth/openapi.json`。
 
 ## 直连 App（KMP）
 

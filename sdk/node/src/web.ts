@@ -116,11 +116,12 @@ export function createPolaris(config: PolarisConfig) {
 	// shortcut: one process only; several instances lean on the 60 s grace (ADR 0019), add a shared store if that shows in audits.
 	const inflight = new Map<string, Promise<Stored | null>>();
 
-	const userOf = (claims: oidc.IDToken | undefined): User | undefined => {
+	const userOf = (claims: object | undefined): User | undefined => {
 		if (!claims) return undefined;
+		const source = claims as Record<string, unknown>;
 		const user: Record<string, unknown> = {};
 		for (const c of userClaims) {
-			if (claims[c] !== undefined) user[c] = claims[c];
+			if (source[c] !== undefined) user[c] = source[c];
 		}
 		return user as User;
 	};
@@ -204,6 +205,10 @@ export function createPolaris(config: PolarisConfig) {
 		);
 		const raw = readChunked(jar, sessionCookie);
 		let s = await unseal<Stored>(raw, await key);
+		if (s) {
+			const user = userOf(s.user);
+			if (user) s = { ...s, user };
+		}
 		if (!s) {
 			if (raw && !options.readOnly) await writeSession(headers, jar, null);
 			return { session: null, headers };
@@ -292,16 +297,21 @@ export function createPolaris(config: PolarisConfig) {
 	// RP-Initiated Logout without id_token_hint, which is not kept: Polaris asks
 	// the User to confirm, then sends them back to baseURL.
 	const logout = async (request: Request) => {
-		const url = oidc.buildEndSessionUrl(await configuration(), {
-			client_id: config.clientId,
-			post_logout_redirect_uri: config.baseURL,
-		});
-		const res = redirect(url.href);
+		const res = redirect(config.baseURL);
 		await writeSession(
 			res.headers,
 			parseCookies(request.headers.get("cookie")),
 			null,
 		);
+		try {
+			const url = oidc.buildEndSessionUrl(await configuration(), {
+				client_id: config.clientId,
+				post_logout_redirect_uri: config.baseURL,
+			});
+			res.headers.set("location", url.href);
+		} catch {
+			// Discovery failed: local logout still clears the cookie and returns to the app.
+		}
 		return res;
 	};
 

@@ -25,6 +25,33 @@ type Claims struct {
 	Entitlements []string `json:"entitlements"`
 }
 
+// UnmarshalJSON rejects entitlements that are not an array of strings (null
+// included), which json.Unmarshal would otherwise turn into "".
+func (c *Claims) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Sub          string            `json:"sub"`
+		ClientID     string            `json:"client_id"`
+		Entitlements []json.RawMessage `json:"entitlements"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var entitlements []string
+	for _, rawEntitlement := range raw.Entitlements {
+		var value any
+		if err := json.Unmarshal(rawEntitlement, &value); err != nil {
+			return err
+		}
+		e, ok := value.(string)
+		if !ok {
+			return errors.New("polaris: access token with invalid entitlements")
+		}
+		entitlements = append(entitlements, e)
+	}
+	c.Sub, c.ClientID, c.Entitlements = raw.Sub, raw.ClientID, entitlements
+	return nil
+}
+
 // LogoutToken is a valid Back-Channel Logout token: end the Session Sid of User Sub.
 type LogoutToken struct {
 	Sub string `json:"sub"`
